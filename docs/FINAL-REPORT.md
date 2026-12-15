@@ -101,7 +101,7 @@ P3/P4 的唯一/主要 FAIL 均系 2026-12-13T00:35:45 外部 pacman 移除 rdma
 
 ## 8. 后续动作(全属用户决策)
 
-项目已交付。任何真实激活/接入/系统变更动作全属 REQUIRES_USER_APPROVAL(§6),须由用户决策并放置审批标记;cron 自治会话不得自行执行。命令全表:`hub/docs/USAGE.md`;备份恢复:`hub/docs/BACKUP-RESTORE.md`。
+项目已交付。任何真实激活/接入/系统变更动作全属 REQUIRES_USER_APPROVAL(§6),须由用户决策并放置审批标记;cron 自治会话不得自行执行。全命令:`hub/docs/USAGE.md`;备份恢复:`hub/docs/BACKUP-RESTORE.md`。
 
 ## 9. Git 提交
 
