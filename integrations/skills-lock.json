@@ -1,0 +1,15 @@
+{
+  "skills": {
+    "alpha-skill": {
+      "computedHash": "8f61213a489386e0e4be03d6489d6786729691b34aa334440e96b00abf032746",
+      "source": "./srcA",
+      "sourceType": "local"
+    },
+    "hello-skill": {
+      "computedHash": "f2ab5d293aca7cc41c481c823f702350119afea1e05a36bdac1742010428d3cf",
+      "source": "./srcB",
+      "sourceType": "local"
+    }
+  },
+  "version": 2
+}

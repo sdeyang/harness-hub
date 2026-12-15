@@ -1,0 +1,134 @@
+# hub/integrations/manifest.lock.toml
+# Pin/lock layer of the four-layer integration model (Upstream -> Pin/Lock ->
+# Adapter/Overlay -> Generation). Field checklist per hub/docs/UPDATE-POLICY.md.
+# Generated from live evidence on 2026-12-12; raw API JSON in hub/var/log/acceptance/phase02/upstream/.
+# archive_sha256 = "not_applicable" means the source has no archive asset (git commit+tree verified).
+
+[[component]]
+id = "superpowers"
+repo = "obra/superpowers"
+source_type = "git"
+version = "v7.1.0"
+commit = "522986dabe61efd8bee711a6ffe30df679cf6195"
+tree = "b8e2f53fa53e93aa5e7c6372770a9ad97ec6cf33"
+archive_sha256 = "not_applicable"
+license = "MIT"
+role = "agent-development-methodology"
+status = "admitted"
+update_channel = "stable"
+adapter = "harness_plugin"
+adapter_api = "hermes .hermes-plugin/plugin.yaml provides_hooks=[pre_llm_call]; ctx.register_skill namespace superpowers:<name>"
+component_type = "harness_plugin"
+install_mode = "hub-generation staging; activation via hermes plugins install --ref <40-sha> is P4 approval"
+supported_harnesses = ["hermes"]
+bootstrap_contract = "pre_llm_call first-turn injection of using-superpowers SKILL.md + hermes-tools.md mapping; Hermes has no post-compaction hook so bootstrap needs a new session"
+compatibility = "v7.1.0 reviewed statically against Hermes v1.0.2; behaviour UNVERIFIED until P4 canary; no upstream OpenClaw channel"
+required_tests = ["cache-commit-match", "tree-hash", "skills-count-15", "hermes-plugin-manifest", "worktree-clean", "p4-bootstrap-canary"]
+verified_at = "2026-12-13"
+
+[[component]]
+id = "skills-cli"
+repo = "vercel-labs/skills"
+source_type = "npm"
+version = "1.10.1"
+commit = "71e158fd4abf3aa2f1c9d51d06e83d74a1cfa862"
+tree = "bbacff1860138968c1037eb6236ea6f98c5ae21a"
+archive_sha256 = "0b8fe0665d273a8c8a286371ed5281adfcb7f53103c385027ee77c9a9ef5fee1"
+license = "MIT"
+role = "skills-import-lock-restore-engine"
+status = "admitted"
+update_channel = "stable"
+adapter = "skills_pipeline"
+adapter_api = "pinned CLI in hub/var/components/skills-cli-1.10.1 (npm --ignore-scripts); explicit target via project cwd + --agent openclaw -> <cwd>/skills; local-path sources supported"
+component_type = "cli"
+install_mode = "isolated-component-dir (never global npm; node>=22.20.0, host v26.15.0)"
+supported_harnesses = ["hermes", "openclaw"]
+bootstrap_contract = "skills-lock.json v2 with computedHash per README sha256 spec; restore via skills install from lock; DISABLE_TELEMETRY=1"
+compatibility = "P2 finding: CLI silently overwrites same-name skills from different sources; Hub skillpipe gate rejects collisions before SSOT writes"
+required_tests = ["npm-archive-sha256", "import-lock-restore-diff", "computedhash-spec-vectors", "same-name-conflict-rejected"]
+verified_at = "2026-12-13"
+
+[[component]]
+id = "basic-memory"
+repo = "basicmachines-co/basic-memory"
+source_type = "uv-python"
+version = "v1.1.0"
+commit = "51036fbadc850dc1686dcb9c22df76885d153201"
+tree = "a794b12d583ed701533ce16bc18cde9a32b56161"
+archive_sha256 = "not_applicable"
+license = "AGPL-3.0-or-later"
+role = "knowledge-memory-backend"
+status = "admitted"
+update_channel = "stable"
+adapter = "mcp_stdio_process"
+adapter_api = "MCP STDIO in isolated uv env; process isolation mandatory (AGPL: never linked into hub binary)"
+component_type = "knowledge_backend"
+install_mode = "uv-isolated-env (no system python packages)"
+supported_harnesses = ["hermes", "openclaw"]
+bootstrap_contract = "P3 gates: markdown SSOT can point at hub path; DB/WAL/index stay in hub/var; offline query; no second SSOT under HOME; plain-markdown export"
+compatibility = "P3 measured on v1.1.0@51036fba: conditions A-E all pass (markdown root=shared/knowledge, DB/WAL/index under hub/var, offline text search, MCP stdio smoke, okf export body-identical). Startup env for P4: BASIC_MEMORY_CONFIG_DIR under hub/var, auto_update=false, DISABLE_TELEMETRY=1, FASTMCP_SHOW_SERVER_BANNER=0 (fastmcp 4.2.6 banner otherwise checks PyPI). license: pyproject at pin says AGPL-3.0-or-later (API spdx AGPL-3.0); semantic mode needs model download, text mode is the offline path"
+required_tests = ["p3-data-path-probe", "p3-mcp-stdio-probe", "p3-offline-query", "p3-fts5-fallback", "p3-okf-export-diff"]
+verified_at = "2026-12-13"
+
+[[component]]
+id = "skills-manager"
+repo = "xingkongliang/skills-manager"
+source_type = "git"
+version = "v1.44.0"
+commit = "172ba80bf2fba235be32a5ee508c7e2556a1da8c"
+archive_sha256 = "not_applicable"
+license = "MIT"
+role = "skills-ui-manager"
+status = "deferred"
+update_channel = "stable"
+adapter = "not-admitted"
+adapter_api = "not-admitted"
+component_type = "desktop_app"
+install_mode = "not_installed"
+supported_harnesses = []
+bootstrap_contract = "admission precondition: must target shared/skills without creating a second SSOT or conflicting with hub git sync"
+compatibility = "live release v1.44.0 drifted from P0 review baseline v1.44.0; re-review required before admission"
+required_tests = ["re-verify-before-admission"]
+verified_at = "2026-12-13"
+
+[[component]]
+id = "agent-orchestrator"
+repo = "OrchestratorInc/agent-orchestrator"
+source_type = "git"
+version = "v0.16.0"
+commit = "cee88fa5a95f1637b71ad83e9dee5b3f229948d5"
+archive_sha256 = "not_applicable"
+license = "Apache-2.0"
+role = "agent-orchestration-service"
+status = "deferred"
+update_channel = "stable"
+adapter = "not-admitted"
+adapter_api = "not-admitted"
+component_type = "orchestrator_service"
+install_mode = "not_installed"
+supported_harnesses = []
+bootstrap_contract = "not admitted; Linux release + Harness compatibility must be verified first (P4+ only if needed)"
+compatibility = "live release v0.16.0; P0 baseline was v0.16.0"
+required_tests = ["re-verify-before-admission"]
+verified_at = "2026-12-13"
+
+[[component]]
+id = "cognee"
+repo = "topoteretes/cognee"
+source_type = "git"
+version = "v1.6.12"
+commit = "ceca6179974e606842d07c1c8f3d09a676303f78"
+archive_sha256 = "not_applicable"
+license = "Apache-2.0"
+role = "experimental-knowledge-graph"
+status = "experimental"
+update_channel = "stable"
+adapter = "not-admitted"
+adapter_api = "not-admitted"
+component_type = "knowledge_backend"
+install_mode = "not_installed"
+supported_harnesses = []
+bootstrap_contract = "not admitted; only if basic-memory + FTS5 measured insufficient; never touches production data"
+compatibility = "live release v1.6.12; P0 baseline was v1.6.12"
+required_tests = ["re-verify-before-admission"]
+verified_at = "2026-12-13"

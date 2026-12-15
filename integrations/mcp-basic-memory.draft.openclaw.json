@@ -1,0 +1,17 @@
+{
+  "_comment": "TEMPLATE ONLY — nothing has been written to ~/.openclaw. Shape matches OpenClaw 2026.9.9 `openclaw mcp set <name> <json>` (mcp.servers entry, per `openclaw mcp list` hint). Replace ${HUB_ROOT} with the machine's absolute HUB_ROOT. Equivalent flag form: openclaw mcp add basic-memory --command ${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/.venv/bin/basic-memory --arg=mcp --arg=--transport --arg=stdio --env=DISABLE_TELEMETRY=1 --env=FASTMCP_SHOW_SERVER_BANNER=0 --env=HF_HUB_OFFLINE=1 --env=BASIC_MEMORY_CONFIG_DIR=${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/state --include=bm_search,bm_read,bm_reindex --no-probe",
+  "_status": "UNVERIFIED on OpenClaw 2026.9.9 — STDIO smoke was proven against the server directly (P3/P4 evidence), not through OpenClaw's MCP runtime.",
+  "_license_boundary": "basic-memory is AGPL-3.0-or-later: separate process over MCP STDIO only, never linked into hub.",
+  "command": "${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/.venv/bin/basic-memory",
+  "args": ["mcp", "--transport", "stdio"],
+  "env": {
+    "BASIC_MEMORY_CONFIG_DIR": "${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/state",
+    "DISABLE_TELEMETRY": "1",
+    "BASIC_MEMORY_AUTO_UPDATE": "false",
+    "FASTMCP_SHOW_SERVER_BANNER": "0",
+    "HF_HUB_OFFLINE": "1"
+  },
+  "tools": {
+    "include": ["bm_search", "bm_read", "bm_reindex"]
+  }
+}

@@ -1,0 +1,49 @@
+# MCP wiring draft — basic-memory (Hermes side)
+#
+# TEMPLATE ONLY. Nothing here has been written to ~/.hermes.
+# Replace ${HUB_ROOT} with the absolute HUB_ROOT of the machine before use
+# (Hermes does not expand ${...} in config values).
+#
+# Shape verified against Hermes v1.0.2 (hermes_cli/mcp_config.py: an
+# mcp_servers entry carries command / args / env / enabled, plus an optional
+# tools.include / tools.exclude filter list).
+#
+# Preferred application path (probes before saving, then writes the config):
+#   hermes mcp add basic-memory \
+#     --env DISABLE_TELEMETRY=1 FASTMCP_SHOW_SERVER_BANNER=0 HF_HUB_OFFLINE=1 \
+#     --env BASIC_MEMORY_CONFIG_DIR=${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/state \
+#     --command ${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/.venv/bin/basic-memory \
+#     --args mcp --transport stdio
+# (--args is argparse REMAINDER, so it must come last; env before command.)
+#
+# License boundary: basic-memory is AGPL-3.0-or-later and runs strictly as a
+# separate process over MCP STDIO. It is never linked into the hub binary and
+# never imported by hub code.
+
+mcp_servers:
+  basic-memory:
+    command: "${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/.venv/bin/basic-memory"
+    args:
+      - mcp
+      - "--transport"
+      - stdio
+    env:
+      # markdown SSOT + DB/index state must stay inside hub/var (P3 conditions A/B)
+      BASIC_MEMORY_CONFIG_DIR: "${HUB_ROOT}/hub/var/components/basic-memory-1.1.0/state"
+      DISABLE_TELEMETRY: "1"
+      BASIC_MEMORY_AUTO_UPDATE: "false"
+      # fastmcp 4.2.6 prints a startup banner that queries PyPI unless disabled
+      FASTMCP_SHOW_SERVER_BANNER: "0"
+      # offline operation: never reach for the HuggingFace hub
+      HF_HUB_OFFLINE: "1"
+    enabled: true
+    # optional tool filter — the Hub only needs read/search/reindex surfaces
+    tools:
+      include:
+        - bm_search
+        - bm_read
+        - bm_reindex
+
+# Call-site rule (measured in P3): MCP bm_search refuses to run without an
+# explicit scope — pass exactly one of project / projects / all_projects.
+# Example: bm_search(query="kbpivot", mode="text", project="hub-knowledge")
