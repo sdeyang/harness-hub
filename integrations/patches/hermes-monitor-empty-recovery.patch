@@ -1,0 +1,18 @@
+--- /home/user/.hermes/backups/hermes-monitor-empty-recovery/monitor.py.orig	2026-12-14 03:05:57.000000000 +0800
++++ /opt/hermes-agent/cron/monitor.py	2026-12-16 13:59:59.801535412 +0800
+@@ -172,6 +172,15 @@
+         return MonitorOutcome(ok=True, changed=False)
+ 
+     first_run = last_hash is None
++
++    # Local patch (harness-hub, 2026-12-16): a change to EMPTY output is a
++    # recovery tick. Scripts on the "all-clear = silent" contract (e.g.
++    # hub-sync-audit) must not burn an agent run + delivery just because an
++    # alert line disappeared; resolution is recorded in the script's own log.
++    # State is persisted so the next tick compares against the empty baseline.
++    if not first_run and not output.strip():
++        _persist_monitor_state(job_id, new_hash, output)
++        return MonitorOutcome(ok=True, changed=False)
+     old_output = "" if first_run else _read_last_output(job_id)
+ 
+     shown_output = output
