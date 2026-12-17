@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -33,9 +34,53 @@ func git(dir string, args ...string) (string, error) {
 	return s, nil
 }
 
+var repoSchemeRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://`)
+
+// scpRe matches the scp-style transport shape user@host:path (no scheme).
+// The host segment must not contain '/'.
+var scpRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[^/:]+:.+`)
+
+// allowedRepoURL is the transport gate for manifest repo URLs (audit 06
+// M10). The manifest travels through peer sync, so its repo field is
+// semi-trusted: ext::/config:: style transports make git execute external
+// programs on BOTH machines, and a leading '-' turns the URL into a git
+// command-line option. Only the transports the project actually uses pass:
+// https, ssh, scp-style, and plain local paths. file:// is deliberately
+// rejected — local upstreams use plain paths (fixtures, update tests), so
+// the git file transport adds no supported use case, only attack surface.
+func allowedRepoURL(u string) error {
+	if u == "" {
+		return fmt.Errorf("repo URL is empty")
+	}
+	if strings.HasPrefix(u, "-") {
+		return fmt.Errorf("repo URL %q starts with '-': git option injection", u)
+	}
+	if strings.Contains(u, "::") {
+		return fmt.Errorf("repo URL %q uses a forbidden git transport helper (ext::/config:: family)", u)
+	}
+	if m := repoSchemeRe.FindStringSubmatch(u); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "https", "ssh":
+			return nil
+		default:
+			return fmt.Errorf("repo URL %q: scheme %q not allowed (https/ssh/scp-style/local only)", u, m[1])
+		}
+	}
+	if scpRe.MatchString(u) {
+		return nil
+	}
+	if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "./") || strings.HasPrefix(u, "../") {
+		return nil
+	}
+	return fmt.Errorf("repo URL %q: not a supported transport (https/ssh/scp-style/local)", u)
+}
+
 // CloneAt fetches exactly one commit into dir (no full history, no scripts)
 // and asserts HEAD == commit. refspec is used for the ls-remote comparison.
 func CloneAt(repoURL, ref, commit, dir string) error {
+	if err := allowedRepoURL(repoURL); err != nil {
+		return err
+	}
 	if _, err := os.Stat(dir); err == nil {
 		head, herr := git(dir, "rev-parse", "HEAD")
 		if herr == nil && head == commit {

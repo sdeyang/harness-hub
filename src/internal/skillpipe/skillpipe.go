@@ -177,11 +177,20 @@ func SkillDirs(from string) ([]string, error) {
 }
 
 // filesUnder lists content files under dir, excluding runtime state.
+// Symlinks are never listed: the source tree is untrusted (third-party
+// skills engine output, peer-synced trees), and following links let
+// os.ReadFile pull arbitrary host files (private keys, credentials) into
+// the git-tracked, Syncthing-replicated shared domain (audit 06 H1).
+// filepath.Walk lstats, so symlinks arrive here as ModeSymlink and
+// symlinked directories are not descended.
 func filesUnder(dir string) ([]string, error) {
 	var out []string
 	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil
 		}
 		if !fi.IsDir() {
 			rel, err := filepath.Rel(dir, p)
@@ -428,6 +437,9 @@ func Import(r *root.Roots, from, into string, dryRun bool, w io.Writer) error {
 	}
 	for _, s := range skills {
 		name := filepath.Base(s)
+		dest := filepath.Join(skillsRoot, name)
+		_, destStat := os.Stat(dest)
+		destExisted := destStat == nil
 		srcFiles, err := filesUnder(s)
 		if err != nil {
 			return err
@@ -437,25 +449,40 @@ func Import(r *root.Roots, from, into string, dryRun bool, w io.Writer) error {
 			abs := filepath.Join(r.Root, relPath)
 			target, _, err := domain.CheckWritePath(r, domain.KindSkill, abs)
 			if err != nil {
-				return fmt.Errorf("policy for %s: %w", relPath, err)
+				return writeAborted(dest, destExisted, fmt.Errorf("policy for %s: %w", relPath, err))
 			}
 			content, err := os.ReadFile(filepath.Join(s, rel))
 			if err != nil {
-				return err
+				return writeAborted(dest, destExisted, err)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				return err
+				return writeAborted(dest, destExisted, err)
 			}
 			if err := atomicio.Write(target, content, atomicio.Options{
 				BackupDir: filepath.Join(r.Sys, "var", "backup"),
 				BackupRel: relPath,
 			}); err != nil {
-				return err
+				return writeAborted(dest, destExisted, err)
 			}
 			fmt.Fprintf(w, "WROTE  %s (%d bytes)\n", target, len(content))
 		}
 	}
 	return nil
+}
+
+// writeAborted unwinds a mid-write Import/Adopt of a NEW skill: the skill
+// directory did not exist before this run, so removing it loses nothing and
+// prevents the collision gate (file-set mismatch => permanent REJECT) from
+// poisoning every retry. A skill that existed before the run is never
+// removed: its files are rewritten atomically, so it is intact on failure.
+func writeAborted(dest string, existedBefore bool, err error) error {
+	if existedBefore {
+		return err
+	}
+	if rmErr := os.RemoveAll(dest); rmErr != nil {
+		return fmt.Errorf("%w (and rollback of %s failed: %v)", err, dest, rmErr)
+	}
+	return fmt.Errorf("%w (new files rolled back; no partial skill left)", err)
 }
 
 // parseScope validates a machine/harness/agent triple.
@@ -769,20 +796,20 @@ func Adopt(r *root.Roots, fromScope, name, intoScope string, dryRun bool, w io.W
 		abs := filepath.Join(r.Root, relPath)
 		target, _, err := domain.CheckWritePath(r, domain.KindSkill, abs)
 		if err != nil {
-			return res, fmt.Errorf("policy for %s: %w", relPath, err)
+			return res, writeAborted(dstDir, false, fmt.Errorf("policy for %s: %w", relPath, err))
 		}
 		content, err := os.ReadFile(filepath.Join(srcDir, rel))
 		if err != nil {
-			return res, err
+			return res, writeAborted(dstDir, false, err)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return res, err
+			return res, writeAborted(dstDir, false, err)
 		}
 		if err := atomicio.Write(target, content, atomicio.Options{
 			BackupDir: filepath.Join(r.Sys, "var", "backup"),
 			BackupRel: relPath,
 		}); err != nil {
-			return res, err
+			return res, writeAborted(dstDir, false, err)
 		}
 		fmt.Fprintf(w, "WROTE  %s (%d bytes)\n", target, len(content))
 	}
@@ -803,9 +830,33 @@ func Adopt(r *root.Roots, fromScope, name, intoScope string, dryRun bool, w io.W
 type AdoptCheckLine struct {
 	Name      string `json:"name"`
 	FromScope string `json:"from_scope"`
-	Status    string `json:"status"` // CURRENT | STALE | MISSING
+	Status    string `json:"status"` // CURRENT | STALE | MISSING | INVALID
 	Recorded  string `json:"recorded"`
 	Now       string `json:"now"`
+	Detail    string `json:"detail,omitempty"` // why INVALID (untrusted record diagnostics)
+}
+
+// safeUnder resolves rel under base and proves the result stays inside base.
+// .adopt.json is untrusted on-disk input (peer-deliverable): FromPath must
+// not be absolute, must not contain empty/./.. segments, and the cleaned
+// path must remain under base (audit 06 M9).
+func safeUnder(base, rel string) (string, error) {
+	if rel == "" {
+		return "", fmt.Errorf("empty from_path")
+	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("absolute from_path %q not allowed", rel)
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", fmt.Errorf("from_path %q has an invalid segment", rel)
+		}
+	}
+	p := filepath.Join(base, filepath.FromSlash(rel))
+	if p != base && !strings.HasPrefix(p, base+string(os.PathSeparator)) {
+		return "", fmt.Errorf("from_path %q escapes %s", rel, base)
+	}
+	return p, nil
 }
 
 // AdoptCheck compares every recorded skill_md_sha256 against the source's
@@ -835,9 +886,33 @@ func AdoptCheck(r *root.Roots) ([]AdoptCheckLine, error) {
 			line := AdoptCheckLine{Name: n, FromScope: rec.FromScope, Recorded: rec.SkillMDSha256}
 			fromDir, _, err := scopeSkillsDir(r, rec.FromScope)
 			if err != nil {
-				return nil, err
+				// Untrusted record: diagnose it and keep the report going.
+				line.Status = "INVALID"
+				line.Detail = fmt.Sprintf("bad from_scope: %v", err)
+				out = append(out, line)
+				continue
 			}
-			now, err := sha256File(filepath.Join(fromDir, filepath.FromSlash(rec.FromPath), "SKILL.md"))
+			skillMD, perr := safeUnder(fromDir, rec.FromPath)
+			if perr != nil {
+				line.Status = "INVALID"
+				line.Detail = perr.Error()
+				out = append(out, line)
+				continue
+			}
+			skillMD = filepath.Join(skillMD, "SKILL.md")
+			// Symlink containment: a from_path whose target resolves outside
+			// the source scope is a hostile record, never a read.
+			if resolved, rerr := filepath.EvalSymlinks(skillMD); rerr == nil {
+				base, berr := filepath.EvalSymlinks(fromDir)
+				if berr == nil && resolved != base && !strings.HasPrefix(resolved, base+string(os.PathSeparator)) {
+					line.Status = "INVALID"
+					line.Detail = "from_path resolves outside the source scope"
+					out = append(out, line)
+					continue
+				}
+				skillMD = resolved
+			}
+			now, err := sha256File(skillMD)
 			switch {
 			case err != nil:
 				if os.IsNotExist(err) {

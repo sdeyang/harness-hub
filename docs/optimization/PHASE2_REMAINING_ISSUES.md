@@ -4,14 +4,15 @@
 
 ## A. 第二批任务书已含(按任务书顺序)
 
-1. P0 skillpipe `filesUnder` 符号链接追链 → 任意文件内容泄入 shared(git 入库+Syncthing 扩散)。audit/06 H1。
-2. P0 skillpipe `AdoptCheck` 对 `.adopt.json` FromPath 零校验 → 6 个 `..` 越出 HUB_ROOT 读任意文件,硬错中断整份报告。audit/06 M9。
-3. P0 upcache `CloneAt` manifest repo 无 scheme 白名单 → `ext::` 两机执行命令。audit/06 M10。
-4. P1 skillpipe Import/Adopt 无回滚(半套技能 + 碰撞门永久 REJECT 该名)+ Adopt provenance 写失败留无来源技能。audit/06 M7、audit/07。
+1. ~~P0 skillpipe `filesUnder` 符号链接追链~~ **已修(第二批)**。
+2. ~~P0 skillpipe `AdoptCheck` FromPath 零校验~~ **已修(第二批)**。
+3. ~~P0 upcache `CloneAt` scheme 白名单~~ **已修(第二批)**。
+4. ~~P1 skillpipe Import/Adopt 无回滚 + Adopt provenance~~ **已修(第二批)**;残余:正文全成功+provenance 写失败时技能暂时无记录,重试经 SKIP 刷新自愈(已测,见 FIX_REPORT 第二批 §3)。
 5. P1 cas.Put 去重仅比 size 不复验内容(已存在损坏 blob 被当命中)。audit/07。
 6. P1 conflict.Scan 忽略 MachineID 错误 → 三方判定退化。audit/07。
 7. P1 kbvec.Search 不读 meta → 换 embedding 模型后新旧向量混算静默劣化。audit/07。
 8. P2 手写 tmp+rename 6 处收编 atomicio(cas ref、bundle、conflict、session×2、cli/p5×2;无 fsync 家族 audit/06 M3)。
+9. P2 skillpipe 写 shared 不过 SharedContentGuard(token 入库实证,audit/06 M8):第二批实施时未处理(任务书第二批条目 2 的"来源内容校验"覆盖了符号链接面,内容守卫门属写路径策略,列入第三批)。
 
 ## B. 第一批范围内主动延后(调用点吞错,函数本体已修)
 
