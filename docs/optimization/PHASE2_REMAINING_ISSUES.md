@@ -24,10 +24,11 @@
 1. ~~P0 doctor --fix 越界 sweep 用户数据~~ **已修(第五批)**:删除硬边界单一实现 gc.SweepTmp,doctor 复用;RED 实证修复前删 backup 证据/项目工作树文件。
 2. ~~P0 session Import 分片冲突丢对端事件并标已摄取~~ **已修(第五批)**:来件落 `.conflict-<sha8>` 消歧副本+入索引,本机 sealed 零接触,note 消灭 "kept both" 假陈述。
 3. ~~P1 dirHash 只哈希路径 + snapshotUserData 吞错~~ **已修(第四批)**:内容参与摘要(长度前缀防歧义)、遍历/读文件错误显式传播、absent/unreadable/真实变化三分。
+3b. ~~P1 doctor 不存在/无法读取系统性混同(审计 03 D2)~~ **已修(第六批)**:dirProbe 三分,不可读 → warn 显式且无危险指令;检查项名与条数不变。
 4. P1 `Rollback` 忽略 `--to` 参数;静默假成功;symlink 失败 `return result,nil` 假数据受损;硬编码 HOME。audit/01 H-1..H-4。
-5. P1 gc 删 lock 文件(宣称保护)、清扫失败写成成功。audit/03。
-6. P1 export 三 High(测试子命令吞错、输出吞写、manifest 自指哈希)。audit/02。
-7. P1 session 索引无并发保护、manifest 零校验、WalkDir 吞错。audit/02。
+5. ~~P1 gc 删 lock 文件(宣称保护)、清扫失败写成成功~~ **已修(第六批)**:删除集与 isLock 口径统一,清扫失败显式报错。
+6. ~~P1 export 三 High~~ **已修(第六批)**:INVOCATION_FAILED+TestsUnavailable、工件写全传播+必需清单断言、MANIFEST 排除自身、src 缺失显式失败(含 vet/gofmt 工件文件名净化)。
+7. ~~P1 session 索引无并发保护、manifest 零校验、WalkDir 吞错~~ **已修(第六批)**:session.lock LOCK_EX 包 Seal/Import、sha 与 manifest 声明比对不符即跳、遍历错误逐目录记 note。
 8. P1 CLI `extractFlags` 静默丢未知 flag(拼错 --dry-run 进真实执行;修复改 rc,需用户批准)。audit/04 D1。
 9. P1 CLI `internal current-activate` 绕过激活审批门(建议:接入 approval 检查 + help 列出)。audit/04 D4。
 10. P2 atomicio.Sweep 无 mtime 门槛(并发写 temp 被删)。audit/06 M1。

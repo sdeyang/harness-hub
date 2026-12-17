@@ -246,33 +246,35 @@ func Seal(r *root.Roots, harness string) (*Shard, error) {
 	}
 	// sealing publishes this shard locally: record its hash and event ids so
 	// the inbox never re-offers it and an import stays idempotent.
-	sidx := shardIndex{}
-	if err := loadIndex(ShardIndexPath(r), &sidx); err != nil {
-		return nil, err
-	}
-	if sidx == nil {
-		sidx = shardIndex{}
-	}
-	sidx[harness+"/"+mid+"/"+base+SealedExt] = sha
-	if err := saveIndex(ShardIndexPath(r), sidx); err != nil {
-		return nil, err
-	}
-	seen := seenIndex{}
-	if err := loadIndex(SeenPath(r), &seen); err != nil {
-		return nil, err
-	}
-	if seen == nil {
-		seen = seenIndex{}
-	}
-	hm := seen[harness]
-	if hm == nil {
-		hm = map[string]string{}
-		seen[harness] = hm
-	}
-	for _, e := range evs {
-		hm[e.EventID] = e.TS
-	}
-	if err := saveIndex(SeenPath(r), seen); err != nil {
+	if err := withIndexLock(r, func() error {
+		sidx := shardIndex{}
+		if err := loadIndex(ShardIndexPath(r), &sidx); err != nil {
+			return err
+		}
+		if sidx == nil {
+			sidx = shardIndex{}
+		}
+		sidx[harness+"/"+mid+"/"+base+SealedExt] = sha
+		if err := saveIndex(ShardIndexPath(r), sidx); err != nil {
+			return err
+		}
+		seen := seenIndex{}
+		if err := loadIndex(SeenPath(r), &seen); err != nil {
+			return err
+		}
+		if seen == nil {
+			seen = seenIndex{}
+		}
+		hm := seen[harness]
+		if hm == nil {
+			hm = map[string]string{}
+			seen[harness] = hm
+		}
+		for _, e := range evs {
+			hm[e.EventID] = e.TS
+		}
+		return saveIndex(SeenPath(r), seen)
+	}); err != nil {
 		return nil, err
 	}
 	return &Shard{Harness: harness, MachineID: mid, Name: base + SealedExt,
@@ -376,7 +378,26 @@ func saveIndex(path string, v any) error {
 	return atomicio.Write(path, b, atomicio.Options{})
 }
 
-// SeenPath returns the machine-local event index path.
+// withIndexLock serializes the seen/shard index read-modify-write cycles
+// (audit 02 D-S2): Append only ever flocked the open shard file, Seal and
+// Import had no protection at all — probe S4: 8 concurrent imports left 1
+// index key and 4/8 rename failures.
+func withIndexLock(r *root.Roots, fn func() error) error {
+	if err := os.MkdirAll(stateDir(r.Sys), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(stateDir(r.Sys), "session.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return fn()
+}
+
 func SeenPath(r *root.Roots) string { return filepath.Join(stateDir(r.Sys), seenFile) }
 
 // ShardIndexPath returns the machine-local imported-shard index path.
@@ -419,130 +440,157 @@ func Import(r *root.Roots, fromDir string) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := seenIndex{}
-	if err := loadIndex(SeenPath(r), &seen); err != nil {
-		return nil, err
-	}
-	if seen == nil {
-		seen = seenIndex{}
-	}
-	sidx := shardIndex{}
-	if err := loadIndex(ShardIndexPath(r), &sidx); err != nil {
-		return nil, err
-	}
-	if sidx == nil {
-		sidx = shardIndex{}
-	}
+	// D-S2: seen/shard indexes are read-modify-write; serialize Seal/Import
+	// under an exclusive flock.
+	if err := withIndexLock(r, func() error {
+		seen := seenIndex{}
+		if err := loadIndex(SeenPath(r), &seen); err != nil {
+			return err
+		}
+		if seen == nil {
+			seen = seenIndex{}
+		}
+		sidx := shardIndex{}
+		if err := loadIndex(ShardIndexPath(r), &sidx); err != nil {
+			return err
+		}
+		if sidx == nil {
+			sidx = shardIndex{}
+		}
 
-	filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, SealedExt) {
-			return nil
-		}
-		rel, rerr := filepath.Rel(src, p)
-		if rerr != nil {
-			return nil
-		}
-		segs := strings.Split(filepath.ToSlash(rel), "/")
-		if len(segs) != 3 {
-			rep.Notes = append(rep.Notes, "skip (layout): "+filepath.ToSlash(rel))
-			return nil
-		}
-		harness, srcMid := segs[0], segs[1]
-		if localMid != "" && srcMid == localMid {
-			rep.Notes = append(rep.Notes, "skip (own device shard, indexed at seal): "+harness+"/"+srcMid+"/"+segs[2])
-			return nil
-		}
-		rep.ShardsSeen++
-		sha, _, herr := HashFile(p)
-		if herr != nil {
-			rep.Notes = append(rep.Notes, "skip (unreadable): "+filepath.ToSlash(rel))
-			return nil
-		}
-		key := harness + "/" + srcMid + "/" + segs[2]
-		target := filepath.Join(SessionsRoot(r), harness, srcMid, segs[2])
-		if st, serr := os.Stat(target); serr == nil && st.Mode().IsRegular() {
-			tsha, _, _ := HashFile(target)
-			if tsha == sha {
-				rep.ShardsSkipped++
+		werr := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				// D-S4: an unreadable subtree must be visible in the report,
+				// not a clean "imported nothing" success (probe S2).
+				rep.Notes = append(rep.Notes, "unreadable: "+filepath.ToSlash(p)+": "+err.Error())
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, SealedExt) {
+				return nil
+			}
+			rel, rerr := filepath.Rel(src, p)
+			if rerr != nil {
+				return nil
+			}
+			segs := strings.Split(filepath.ToSlash(rel), "/")
+			if len(segs) != 3 {
+				rep.Notes = append(rep.Notes, "skip (layout): "+filepath.ToSlash(rel))
+				return nil
+			}
+			harness, srcMid := segs[0], segs[1]
+			if localMid != "" && srcMid == localMid {
+				rep.Notes = append(rep.Notes, "skip (own device shard, indexed at seal): "+harness+"/"+srcMid+"/"+segs[2])
+				return nil
+			}
+			rep.ShardsSeen++
+			sha, _, herr := HashFile(p)
+			if herr != nil {
+				rep.Notes = append(rep.Notes, "skip (unreadable): "+filepath.ToSlash(rel))
+				return nil
+			}
+			// D-S3: the received manifest's sha256 had no consumer anywhere — a
+			// manifest claiming all zeros imported clean (probe S1). Verify the
+			// payload against the claim before trusting the shard at all.
+			if mb, merr := os.ReadFile(strings.TrimSuffix(p, SealedExt) + ManifestExt); merr == nil {
+				var man struct {
+					SHA256 string `json:"sha256"`
+				}
+				if json.Unmarshal(mb, &man) == nil && man.SHA256 != "" && man.SHA256 != sha {
+					rep.Notes = append(rep.Notes, "skip (manifest sha mismatch): "+filepath.ToSlash(rel))
+					return nil
+				}
+			}
+			key := harness + "/" + srcMid + "/" + segs[2]
+			target := filepath.Join(SessionsRoot(r), harness, srcMid, segs[2])
+			if st, serr := os.Stat(target); serr == nil && st.Mode().IsRegular() {
+				tsha, _, _ := HashFile(target)
+				if tsha == sha {
+					rep.ShardsSkipped++
+				} else {
+					// D-S1 (Critical): the incoming payload must not be dropped
+					// while its events are marked ingested — land it under a
+					// disambiguated name so peer events stay reachable, and
+					// never touch the local sealed shard (immutability).
+					rep.ShardConflicts++
+					ckey := harness + "/" + srcMid + "/" +
+						strings.TrimSuffix(segs[2], SealedExt) + ".conflict-" + sha[:8] + SealedExt
+					ctarget := filepath.Join(SessionsRoot(r), harness, srcMid, filepath.Base(ckey))
+					data, rerr := os.ReadFile(p)
+					if rerr != nil {
+						rep.Notes = append(rep.Notes, "skip (read): "+key)
+						return nil
+					}
+					if werr := atomicio.Write(ctarget, data, atomicio.Options{Mode: 0o444}); werr != nil {
+						rep.Notes = append(rep.Notes, "skip (conflict-copy): "+ckey)
+						return nil
+					}
+					cMan := strings.TrimSuffix(p, SealedExt) + ManifestExt
+					if mb, merr := os.ReadFile(cMan); merr == nil && mb != nil {
+						if werr := os.WriteFile(strings.TrimSuffix(ctarget, SealedExt)+ManifestExt, mb, 0o444); werr != nil {
+							rep.Notes = append(rep.Notes, "note (conflict manifest copy failed): "+ckey)
+						}
+					}
+					rep.Notes = append(rep.Notes, "CONFLICT (same shard name, different content, incoming kept as "+ckey+"): "+key)
+					key = ckey
+				}
 			} else {
-				// D-S1 (Critical): the incoming payload must not be dropped
-				// while its events are marked ingested — land it under a
-				// disambiguated name so peer events stay reachable, and
-				// never touch the local sealed shard (immutability).
-				rep.ShardConflicts++
-				ckey := harness + "/" + srcMid + "/" +
-					strings.TrimSuffix(segs[2], SealedExt) + ".conflict-" + sha[:8] + SealedExt
-				ctarget := filepath.Join(SessionsRoot(r), harness, srcMid, filepath.Base(ckey))
+				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+					rep.Notes = append(rep.Notes, "skip (mkdir): "+key)
+					return nil
+				}
 				data, rerr := os.ReadFile(p)
 				if rerr != nil {
 					rep.Notes = append(rep.Notes, "skip (read): "+key)
 					return nil
 				}
-				if werr := atomicio.Write(ctarget, data, atomicio.Options{Mode: 0o444}); werr != nil {
-					rep.Notes = append(rep.Notes, "skip (conflict-copy): "+ckey)
+				// atomicio: unique temp name + flock + fsync + verify (audit 02:
+				// fixed-name .tmp renames raced under concurrent imports).
+				if err := atomicio.Write(target, data, atomicio.Options{Mode: 0o444}); err != nil {
+					rep.Notes = append(rep.Notes, "skip (write): "+key)
 					return nil
 				}
-				cMan := strings.TrimSuffix(p, SealedExt) + ManifestExt
-				if mb, merr := os.ReadFile(cMan); merr == nil && mb != nil {
-					if werr := os.WriteFile(strings.TrimSuffix(ctarget, SealedExt)+ManifestExt, mb, 0o444); werr != nil {
-						rep.Notes = append(rep.Notes, "note (conflict manifest copy failed): "+ckey)
+				// carry the manifest along when present
+				manSrc := strings.TrimSuffix(p, SealedExt) + ManifestExt
+				if _, err := os.Stat(manSrc); err == nil {
+					mb, _ := os.ReadFile(manSrc)
+					if mb != nil {
+						_ = os.WriteFile(strings.TrimSuffix(target, SealedExt)+ManifestExt, mb, 0o444)
 					}
 				}
-				rep.Notes = append(rep.Notes, "CONFLICT (same shard name, different content, incoming kept as "+ckey+"): "+key)
-				key = ckey
+				rep.ShardsCopied++
 			}
-		} else {
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				rep.Notes = append(rep.Notes, "skip (mkdir): "+key)
-				return nil
+			sidx[key] = sha
+			hm := seen[harness]
+			if hm == nil {
+				hm = map[string]string{}
+				seen[harness] = hm
 			}
-			data, rerr := os.ReadFile(p)
-			if rerr != nil {
-				rep.Notes = append(rep.Notes, "skip (read): "+key)
-				return nil
-			}
-			// atomicio: unique temp name + flock + fsync + verify (audit 02:
-			// fixed-name .tmp renames raced under concurrent imports).
-			if err := atomicio.Write(target, data, atomicio.Options{Mode: 0o444}); err != nil {
-				rep.Notes = append(rep.Notes, "skip (write): "+key)
-				return nil
-			}
-			// carry the manifest along when present
-			manSrc := strings.TrimSuffix(p, SealedExt) + ManifestExt
-			if _, err := os.Stat(manSrc); err == nil {
-				mb, _ := os.ReadFile(manSrc)
-				if mb != nil {
-					_ = os.WriteFile(strings.TrimSuffix(target, SealedExt)+ManifestExt, mb, 0o444)
+			for _, ev := range readEvents(p) {
+				rep.EventsTotal++
+				if _, ok := hm[ev.EventID]; ok {
+					rep.EventsDuplicate++
+					continue
 				}
+				hm[ev.EventID] = ev.TS
+				rep.EventsNew++
 			}
-			rep.ShardsCopied++
+			return nil
+		})
+		if werr != nil {
+			return werr
 		}
-		sidx[key] = sha
-		hm := seen[harness]
-		if hm == nil {
-			hm = map[string]string{}
-			seen[harness] = hm
+		if err := saveIndex(SeenPath(r), seen); err != nil {
+			return err
 		}
-		for _, ev := range readEvents(p) {
-			rep.EventsTotal++
-			if _, ok := hm[ev.EventID]; ok {
-				rep.EventsDuplicate++
-				continue
-			}
-			hm[ev.EventID] = ev.TS
-			rep.EventsNew++
+		if err := saveIndex(ShardIndexPath(r), sidx); err != nil {
+			return err
 		}
 		return nil
-	})
-
-	if err := saveIndex(SeenPath(r), seen); err != nil {
-		return nil, err
-	}
-	if err := saveIndex(ShardIndexPath(r), sidx); err != nil {
+	}); err != nil {
 		return nil, err
 	}
 	return rep, nil

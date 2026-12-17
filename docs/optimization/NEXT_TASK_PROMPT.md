@@ -1,40 +1,39 @@
-# NEXT_TASK_PROMPT — 第二阶段第六批:REMAINING C 组 P1 批量
+# NEXT_TASK_PROMPT — 第二阶段第七批:C 组收尾 P1 + P2 批量
 
-前置状态: 第一至五批已完成,A/B 组与 C 组 P0 清零。基线 `go build/vet/test -count=1 ./...` 全绿(30 包),改动包 `-race` 干净。现场先读 `hub/docs/optimization/AUDIT_BASELINE.md`、`PHASE2_FIX_REPORT.md`、`PHASE2_REMAINING_ISSUES.md`(C 组)、`audit/02-session-export.md`、`audit/03-doctor-gc-status.md`。
+前置状态: 第一至六批已完成。A/B 组清零;C 组 P0 清零;C 组 P1 仅剩 CLI 两项(需用户批准,见下)与本批任务 1。基线 `go build/vet/test -count=1 ./...` 全绿(30 包),改动包 `-race` 干净。现场先读 `hub/docs/optimization/PHASE2_REMAINING_ISSUES.md`(C 组 4/10-15)、`audit/01-update.md`(H-1..H-4)、`audit/06-fs-core.md`(M1/M4/M5/M6)、`audit/03-doctor-gc-status.md`、`audit/05-mcp.md`(D-1/D-2)。
 
-执行纪律与前五批相同: 每问题先复现(RED)再加回归测试后修复;不改 CLI/MCP/数据格式兼容;不新增依赖;不为过测试弱化断言;批末 `go build ./... && go vet ./... && go test -count=1 ./...` + 改动包 `-race`;完成即停止等待确认。
+执行纪律与前六批相同: 每问题先复现(RED)再加回归测试后修复;不改 CLI/MCP/数据格式兼容;不新增依赖;不为过测试弱化断言;批末 `go build ./... && go vet ./... && go test -count=1 ./...` + 改动包 `-race`;完成即停止等待确认。
 
-## 任务 1(P1):doctor "不存在"与"无法读取"系统性混同(审计 03 D2)
+## 任务 1(P1):update Rollback 四缺陷(审计 01 H-1..H-4)
 
-- 位置: `doctor.go` existsDir/existsAny 吞 err;4 处 WalkDir 回调吞错;`doctor_p5.go:29/35/46` ReadDir 丢 err。探针:staging 不可读 → pass "no staging directory yet";sessions 根不可读 → 完整性检查给绿;shared chmod 000 → fail 指向 "run hub init"(对已有仓库重复初始化的危险指令)。
-- 修复: 三态化(存在/不存在/不可读),不可读 → warn 显式"无法读取"并给出安全指令(绝不指向破坏性补救);保持检查项名称与条数(27 PASS + 2 WARN 基线)、rc 0/1/2 语义、真实根零新增 fail。
+- 位置: `internal/update/transaction.go` Rollback 路径。
+- H-1: `--to` 参数被忽略(回滚目标不受控);H-2: 失败路径静默假成功;H-3: symlink 切换失败 `return result, nil`(报告成功而数据受损);H-4: 硬编码 HOME(用户目录不可重定位,测试不可注入)。
+- 修复: 目标校验(不存在/不匹配 → 显式错误,rc 语义按现有 CLI 契约);失败必带错误返回;symlink 失败传播;HOME 经 root/config 解析注入。回滚是数据安全红线路径,RED 逐条实证后修。
 
-## 任务 2(P1):gc 删 lock 文件(宣称保护)+ 清扫失败写成成功(审计 03)
+## 任务 2(P2):fs 核心四项(审计 06 M1/M4/M5/M6)
 
-- 位置: `gc.go` sweep 路径(sweepTmp/Collect):isLock 判定与 atomicio.Sweep 的 `.tmp-*` 前缀删除存在口径差(lock 后缀孤儿名被删);清扫目录读失败被吞、报告照常成功。
-- 修复: 删除集合与 isLock 口径对齐(宣称保护的一律不删);清扫失败显式传播/记入报告,不得静默成功。保持 gc --json 形状(103-f5 gate 断言字段零位移)。
+- M1: `atomicio.Sweep` 无 mtime 门槛(并发写入中的 temp 被扫走)→ 加最小年龄门槛(如 ≥1h,常量命名+注释;门槛内文件本轮不删,下次清扫)。
+- M4: `gen.Activate` 无目录 fsync、不校验 target 完整性 → 补 fsync 与 target 校验(注意:激活后禁止对真实根跑 96/97 gate,单测覆盖)。
+- M5: current 切换双实现且 temp symlink 名冲突 → 收编为单实现(原子 rename 语义不变)。
+- M6: `uplock.RemoveStale` Probe→Remove 竞态 → 以 O_EXCL/原子语义消除 TOCTOU。
 
-## 任务 3(P1):export 三 High(审计 02)
+## 任务 3(P2):doctor p6 read-only 检查内写测试文件(审计 03)
 
-- 位置: `internal/export/export.go`:测试子命令执行失败被吞(测试结果虚报)、输出文件写入失败被吞(交付包不完整但看起来成功)、manifest 自指哈希(SHA256SUMS 对 manifest 自身的哈希不正确)。
-- 修复: 子命令失败反映进测试结论;写失败中断并显式报错,绝不产出"看起来成功"的交付包;自校验覆盖清单修正。不改交付包设计目标与格式。
+- 位置: `doctor_p6.go` 在 read-only 检查中向 `var/backup` 写探针测试文件 → 改为只读探测(os.Access/Stat),不产生任何落盘副作用;检查项名与条数不变。
 
-## 任务 4(P1):session 索引并发、manifest 零校验、WalkDir 吞错(审计 02 D-S2/S3/S4)
+## 任务 4(P2):mcp 审计缺口(审计 05 D-1/D-2)
 
-- D-S2: Seal/Import 的索引 read-modify-write 无锁 → `hub/var/state/session.lock` 加 LOCK_EX 包住(8 并发 Import 探针:8 键只剩 1、4/8 直接 rename 失败;第三批 atomicio 已消 tmp 名竞态,本项补索引 RMW 原子性)。
-- D-S3: Import 重算分片 sha 与 manifest 比对,不符 → note+跳过不索引(不覆盖不改文件;接收侧零校验 → 多校验)。
-- D-S4: Import WalkDir 返回值接住,不可读目录逐个记 note(部分导入不再报成"成功、什么都没看到")。
-- 事件格式/导入协议/包结构一律不变,修复只做"多校验、多报告"。
+- 审计写失败仅 stderr 打印 → 结构化上报(工具结果 note 或 status 字段,不改工具 Schema);schema 校验拒绝的请求零审计痕迹 → 拒绝也入审计(记录 tool 名+拒绝原因,不记参数值)。
 
-## 需要用户批准才动的项(本批不做,列入决策清单)
+## 需要用户批准才动的项(持续挂起)
 
-- C8 CLI extractFlags 静默丢未知 flag(拼错 `--dry-run` 会进真实执行;修复=未知 flag 报错,改 rc 语义,需批准)。
-- C9 CLI `internal current-activate` 绕过激活审批门(建议接入 approval 检查+help 列出,属安全门变更,需批准)。
+- C8 CLI `extractFlags` 静默丢未知 flag(修复=未知 flag 报错,改 rc 语义)。
+- C9 CLI `internal current-activate` 接入激活审批门(安全门变更)。
 
 ## 明确不在本批
 
-P2 项(atomicio.Sweep mtime 门槛、gen.Activate 目录 fsync/target 校验、current 切换双实现、uplock RemoveStale 竞态、doctor p6 read-only 检查内写测试文件、mcp 审计痕迹)与 P3(冗余提取、删除候选执行含 `internal atomic-write`/`sweep` 子命令去留)→ 第七批。
+P3 全部(冗余提取:哈希 7→2/runSQL/CLI 解析器 7→1/JSON 输出块 28→助手;删除候选执行:update.WriteJSON、gen.NewStagingID/NewStagingDir、pathsec.SafeJoin,条件项 gen.SweepOrphanLinkTemp、uplock.RemoveStale;帮助文本补全;测试缺口补强)→ 第八批(最后批,须逐项证明调用者/兼容性/安全职责后方可删)。
 
 ## 交付物
 
-更新 PHASE2_FIX_REPORT.md / PHASE2_TEST_REPORT.md / PHASE2_REMAINING_ISSUES.md / NEXT_TASK_PROMPT.md(第七批 = P2+P3)。提交按 AGENTS.md 内联身份,hub 源码变更同轮跑 `hub/integrations/hub-publish-public.sh`。
+更新 PHASE2_FIX_REPORT.md / PHASE2_TEST_REPORT.md / PHASE2_REMAINING_ISSUES.md / NEXT_TASK_PROMPT.md(第八批 = P3)。提交按 AGENTS.md 内联身份,hub 源码变更同轮跑 `hub/integrations/hub-publish-public.sh`。

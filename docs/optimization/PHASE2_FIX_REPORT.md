@@ -183,3 +183,39 @@ RED 证据(修复前实测):12 项全炸——恢复失败报 ROLLED_BACK;四处
 doctor/batch5: --fix 白名单外四路径用户数据完好+白名单内孤儿删除+锁文件保全+检查名保留(RED 实证 D1 删除)/ 扫描模式只 warn 不删。session/batch5: 同名异内容冲突 → 对端事件落 `.conflict-*` 副本可读回+本机分片逐字节不变+note 无假陈述+副本入索引 / 正常导入与幂等重导行为不变。
 
 RED 证据(修复前实测):`--fix deleted user data at .../hub/var/backup/rollback-x/.tmp-user-file`;`conflicting incoming shard was dropped — peer events e2a/e2b are on no disk, yet were marked ingested`。
+
+---
+
+# 第二阶段第六批:REMAINING C 组 P1 批量(2026-12-18)
+
+## 修复明细
+
+### 1. doctor「不存在」与「无法读取」系统性混同(审计 03 D2,任务书 §5)
+
+- 文件: `internal/doctor/doctor.go`、`doctor_p5.go`、`doctor_p6.go`
+- 缺陷(RED 实证 4 处): staging 目录 chmod 000 → `staging-integrity: pass "no staging directory yet"`(完整性检查对不可读树给绿);sessions 根 000 → `session-shards: pass`;shared 000 → `second-ssot: pass "no DB/WAL"` 且 `repo-boundary: fail "shared/.git missing (run hub init)"` —— 对**已存在仓库**给出重复初始化的数据风险指令。
+- 修复: 新增 `dirProbe` 三分(存在/不存在/不可读);repo-boundary 不可读 → warn「unreadable…do not initialize over an existing repo」(消灭危险指令);second-ssot 遍历错误收集 → warn「probe incomplete」;p5 sessions 根 Stat 与三处 ReadDir 接错记 problems;p6 staging 接错 → warn。检查项名称与条数不变(27 PASS + 2 WARN 稳态基线不位移),rc 0/1/2 语义不变,健康根零新增 fail(全测试锁定)。
+
+### 2. gc 删宣称保护的 lock 文件 + 清扫失败写成成功(审计 03)
+
+- 文件: `internal/gc/gc.go` sweepTmp
+- 缺陷(RED 实证): 计数阶段 isLock 文件记 LocksPreserved,删除阶段 `atomicio.Sweep` 按 `.tmp-*` 前缀照删 —— `.tmp-hub.lock` 被删,报告宣称锁受保护;清扫目录 readdir/删除失败被吞,报告照常成功。
+- 修复: 删除集与计数集口径统一(`isOrphan && !isLock` 才删,`.hub-tmp-*` 同门);readdir/Info/Remove 失败收集 → `gc: sweep failures: …` 显式错误(Collect 传播,gc rc=1);遍历错误传播(部分扫描不得伪装干净树)。gc --json 形状零位移(103-f5 gate 字段未动,新增仅为错误路径)。
+
+### 3. export「看起来成功」家族(审计 02 E-D1/D2/D3 + 探针 4)
+
+- 文件: `internal/export/export.go`
+- 缺陷(RED 实证): `go test` 根本无法执行(PATH 缺失/构建失败)→ 摘要报 `packages_pass=*** packages_fail=0` 干净假象;工件写失败全被 `_ =` 吞(gotest.json 预置为目录 → 校验"通过"而工件不存在;vet/gofmt 工件文件名含斜杠,写入从未成功过);MANIFEST.md 自指行哈希在重跑后必然过期(probe 2: rows==sums);hub/src 缺失 → 4 条目 tarball + rc=0。
+- 修复: `writeTestResults` 返回 ranOK —— 调用失败且零可解析结果 → summary 记 `INVOCATION_FAILED rc=N`、gotest.json 写失败标记(零字节与写失败可区分)、`Result.TestsUnavailable=true`(JSON 纯增量 `tests_unavailable`)、README 标 TESTS_UNAVAILABLE;vet/gofmt 工件带 `EXIT n` 头+stderr,文件名全净化;全部工件写传播;Build 末尾断言必需工件存在且非空(skip 模式列 SKIPPED.txt,非 skip 列 gotest.json+summary);MANIFEST 排除自身(与 README 文案「lists every file except itself」一致);buildTarball src 根缺失显式报错。
+
+### 4. session 索引并发保护、manifest 校验、WalkDir 接错(审计 02 D-S2/S3/S4)
+
+- 文件: `internal/session/session.go`
+- 缺陷(RED 实证): 8 并发 Import → 分片索引 8 键只剩 1、seen 8 事件只剩 1、4/8 调用 rename 失败(索引是无锁 read-modify-write);manifest 的 sha256 字段全仓零消费者(全零 sha 照常导入 rc=0);Import WalkDir 返回值与回调错误全丢(harness 目录 000 → `rc=0 shards_seen=0 notes=[]` 假成功)。
+- 修复: `withIndexLock`(`hub/var/state/session.lock` LOCK_EX)包住 Seal 与 Import 的索引读改写(锁序 shard→session.lock,无环);Import 对带 manifest 的分片重算 sha 与声明比对,不符 → note `skip (manifest sha mismatch)` 且不拷贝不索引不标已摄取(manifest 缺失维持现行为);WalkDir 回调错误逐个记 note `unreadable: <path>`,遍历终止错误传播。事件格式/导入协议/包结构零变化。
+
+## 第六批新增测试(11 个)
+
+doctor/batch6: staging/sessions 不可读不假 pass、shared 不可读无危险指令(逐条目断言)、sweep 根内不可读子目录不假 pass。gc/batch6: `.tmp-*.lock` 存活+普通孤儿照删、不可读目录 → Collect 报错。export/batch6: 重跑 manifest 无自指行(rows==sums-1)、PATH 缺失 → TestsUnavailable+INVOCATION_FAILED、工件目录冲突 → Build 报错、src 缺失 → Build 报错。session/batch6: 8 并发 Import 全键全事件、全零 sha manifest → 跳过不索引、不可读目录 → note 可见。
+
+RED 证据(修复前实测):`staging-integrity pass "no staging directory yet"`(000 目录);`lock-suffixed temp was deleted while the report advertises locks preserved`;`shard with lying manifest was copied`;`shard_index_keys=1 want 8`;`--fix deleted…`系列见第五批。

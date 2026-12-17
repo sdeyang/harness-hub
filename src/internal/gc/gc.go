@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"hub/internal/atomicio"
 	"hub/internal/cas"
 	"hub/internal/gen"
 	"hub/internal/root"
@@ -187,9 +186,12 @@ func sweepTmp(dir string, doSweep bool) (TmpReport, error) {
 		return rep, nil
 	}
 	var dirs []string
+	var sweepErrs []string
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			// A partial scan must never masquerade as a clean tree
+			// (audit 03 D2/D3).
+			return err
 		}
 		if d.IsDir() {
 			dirs = append(dirs, p)
@@ -216,40 +218,34 @@ func sweepTmp(dir string, doSweep bool) (TmpReport, error) {
 		return rep, nil
 	}
 	for _, d := range dirs {
-		// .tmp-* : reuse the atomicio precedent (`internal sweep --dir`).
-		tmpBytes := int64(0)
 		ents, rerr := os.ReadDir(d)
 		if rerr != nil {
+			sweepErrs = append(sweepErrs, fmt.Sprintf("readdir %s: %v", d, rerr))
 			continue
 		}
+		// Delete set must match the count phase exactly: isLock files are
+		// advertised as preserved, so they are NEVER removed — the old
+		// atomicio.Sweep call deleted ".tmp-*.lock" names (audit 03).
 		for _, e := range ents {
-			if !e.IsDir() && strings.HasPrefix(e.Name(), ".tmp-") {
-				if fi, ierr := e.Info(); ierr == nil {
-					tmpBytes += fi.Size()
-				}
-			}
-		}
-		n, serr := atomicio.Sweep(d)
-		if serr != nil && !os.IsNotExist(serr) {
-			return rep, serr
-		}
-		rep.Swept += n
-		rep.SweptBytes += tmpBytes
-		// .hub-tmp-* : same shape, same directory, hub-owned.
-		for _, e := range ents {
-			if e.IsDir() || !strings.HasPrefix(e.Name(), ".hub-tmp-") {
+			if e.IsDir() || !isOrphan(e.Name()) || isLock(e.Name()) {
 				continue
 			}
 			full := filepath.Join(d, e.Name())
 			fi, ierr := e.Info()
 			if ierr != nil {
+				sweepErrs = append(sweepErrs, fmt.Sprintf("%s: %v", full, ierr))
 				continue
 			}
-			if rerr := os.Remove(full); rerr == nil {
-				rep.Swept++
-				rep.SweptBytes += fi.Size()
+			if rerr := os.Remove(full); rerr != nil && !os.IsNotExist(rerr) {
+				sweepErrs = append(sweepErrs, fmt.Sprintf("remove %s: %v", full, rerr))
+				continue
 			}
+			rep.Swept++
+			rep.SweptBytes += fi.Size()
 		}
+	}
+	if len(sweepErrs) > 0 {
+		return rep, fmt.Errorf("gc: sweep failures: %s", strings.Join(sweepErrs, "; "))
 	}
 	return rep, nil
 }

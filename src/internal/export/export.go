@@ -42,23 +42,24 @@ type SpotCheck struct {
 
 // Result describes the built package.
 type Result struct {
-	Package        string      `json:"package"`
-	Version        string      `json:"version"`
-	Built          string      `json:"built"`
-	HubHEAD        string      `json:"hub_head"`
-	Files          int         `json:"files"`
-	Bytes          int64       `json:"bytes"`
-	ManifestRows   int         `json:"manifest_rows"`
-	SumsLines      int         `json:"sums_lines"`
-	SumsChecked    int         `json:"sums_checked"`
-	SumsOK         bool        `json:"sums_ok"`
-	Tarball        string      `json:"tarball"`
-	TarballBytes   int64       `json:"tarball_bytes"`
-	TarballEntries int         `json:"tarball_entries"`
-	Sections       []string    `json:"sections"`
-	Excludes       []string    `json:"excludes"`
-	SpotChecks     []SpotCheck `json:"spot_checks"`
-	TestsRan       bool        `json:"tests_ran"`
+	Package          string      `json:"package"`
+	Version          string      `json:"version"`
+	Built            string      `json:"built"`
+	HubHEAD          string      `json:"hub_head"`
+	Files            int         `json:"files"`
+	Bytes            int64       `json:"bytes"`
+	ManifestRows     int         `json:"manifest_rows"`
+	SumsLines        int         `json:"sums_lines"`
+	SumsChecked      int         `json:"sums_checked"`
+	SumsOK           bool        `json:"sums_ok"`
+	Tarball          string      `json:"tarball"`
+	TarballBytes     int64       `json:"tarball_bytes"`
+	TarballEntries   int         `json:"tarball_entries"`
+	Sections         []string    `json:"sections"`
+	Excludes         []string    `json:"excludes"`
+	SpotChecks       []SpotCheck `json:"spot_checks"`
+	TestsRan         bool        `json:"tests_ran"`
+	TestsUnavailable bool        `json:"tests_unavailable,omitempty"`
 }
 
 // Options controls one build.
@@ -123,10 +124,12 @@ func Build(r *root.Roots, opt Options) (*Result, error) {
 	res.Tarball = TarballName
 	res.TarballBytes = tb
 	res.TarballEntries = len(entries)
-	if err := writeTestResults(r, pkg, opt.SkipTests); err != nil {
+	ran, err := writeTestResults(r, pkg, opt.SkipTests)
+	if err != nil {
 		return nil, err
 	}
-	res.TestsRan = !opt.SkipTests
+	res.TestsRan = !opt.SkipTests && ran
+	res.TestsUnavailable = !opt.SkipTests && !ran
 	if err := writeREADME(r, pkg, res, now); err != nil {
 		return nil, err
 	}
@@ -140,6 +143,26 @@ func Build(r *root.Roots, opt Options) (*Result, error) {
 		return nil, err
 	}
 	res.SumsLines = lines
+	// E-D2: a package must not "verify" while a required artifact failed to
+	// land (probe 3: gotest.json existed as a directory, absent from sums,
+	// build reported 校验通过).
+	required := []string{"README.md", "MANIFEST.md", "SHA256SUMS", TarballName}
+	if opt.SkipTests {
+		required = append(required, filepath.Join("test-results", "SKIPPED.txt"))
+	} else {
+		required = append(required,
+			filepath.Join("test-results", "gotest.json"),
+			filepath.Join("test-results", "gotest-summary.txt"))
+	}
+	for _, rel := range required {
+		fi, aerr := os.Stat(filepath.Join(pkg, rel))
+		if aerr != nil {
+			return nil, fmt.Errorf("export: missing artifact %s: %w", rel, aerr)
+		}
+		if fi.Size() == 0 {
+			return nil, fmt.Errorf("export: artifact %s is empty", rel)
+		}
+	}
 	ok, checked, err := verifySums(pkg)
 	if err != nil {
 		return nil, err
@@ -258,7 +281,13 @@ func etcTemplates(now time.Time) map[string]string {
 func buildTarball(r *root.Roots, pkg string, now time.Time) ([]tarEntry, int64, error) {
 	entries := []tarEntry{}
 	add := func(name, src string) { entries = append(entries, tarEntry{name: name, srcPath: src}) }
-	if err := filepath.WalkDir(filepath.Join(r.Sys, "src"), func(p string, d os.DirEntry, err error) error {
+	srcRoot := filepath.Join(r.Sys, "src")
+	if fi, serr := os.Stat(srcRoot); serr != nil || !fi.IsDir() {
+		// Probe 4: hub/src missing produced a 4-entry tarball and rc=0 —
+		// an incomplete package that looked successful.
+		return nil, 0, fmt.Errorf("export: source tree missing: %s", srcRoot)
+	}
+	if err := filepath.WalkDir(srcRoot, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -272,7 +301,7 @@ func buildTarball(r *root.Roots, pkg string, now time.Time) ([]tarEntry, int64, 
 		}
 		add(name, p)
 		return nil
-	}); err != nil && !os.IsNotExist(err) {
+	}); err != nil {
 		return nil, 0, err
 	}
 	for _, f := range []string{"LICENSE", ".gitignore"} {
@@ -366,24 +395,42 @@ func writeTarFile(tw *tar.Writer, name, inline, src string, now time.Time) error
 }
 
 // writeTestResults runs the Go trio into test-results/ (or records the skip).
-func writeTestResults(r *root.Roots, pkg string, skip bool) error {
+// writeTestResults runs the test/vet/gofmt artifacts. It returns ranOK=false
+// when 'go test' could not execute at all (missing toolchain, build failure):
+// a package must never claim a clean 0-pass/0-fail summary for tests that
+// never ran (audit 02 E-D1). Every artifact write failure is propagated
+// (E-D2).
+func writeTestResults(r *root.Roots, pkg string, skip bool) (bool, error) {
 	dir := filepath.Join(pkg, "test-results")
 	if skip {
-		return os.WriteFile(filepath.Join(dir, "SKIPPED.txt"),
+		return false, os.WriteFile(filepath.Join(dir, "SKIPPED.txt"),
 			[]byte("test-results skipped (--skip-tests)\n"), 0o644)
 	}
 	src := filepath.Join(r.Sys, "src")
-	run := func(name string, args ...string) {
+	run := func(name string, args ...string) error {
 		cmd := exec.Command(name, args...)
 		cmd.Dir = src
-		b, _ := cmd.Output()
-		_ = os.WriteFile(filepath.Join(dir, strings.ReplaceAll(name+strings.Join(args, "-"), " ", "_")+".txt"), b, 0o644)
+		b, err := cmd.Output()
+		rc := -1
+		if ee, ok := err.(*exec.ExitError); ok {
+			rc = ee.ExitCode()
+		}
+		hdr := fmt.Sprintf("EXIT %d\n", rc)
+		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+			hdr += "stderr: " + string(ee.Stderr) + "\n"
+		}
+		// Sanitize the whole invocation into one flat file name — the old
+		// code only replaced spaces, so "go vet ./..." produced a path with
+		// slashes, the write failed, and the error was swallowed (the
+		// artifact never existed).
+		flat := name + "-" + strings.Join(args, "-")
+		flat = strings.NewReplacer("/", "_", "\\", "_", " ", "_", ":", "_", ".", "_").Replace(flat)
+		return os.WriteFile(filepath.Join(dir, flat+".txt"), []byte(hdr+string(b)), 0o644)
 	}
 	// go test -json (machine readable) + a human summary.
 	cmd := exec.Command("go", "test", "./...", "-json")
 	cmd.Dir = src
-	out, _ := cmd.Output()
-	_ = os.WriteFile(filepath.Join(dir, "gotest.json"), out, 0o644)
+	out, terr := cmd.Output()
 	pass, fail := 0, 0
 	var lines []string
 	for _, ln := range strings.Split(string(out), "\n") {
@@ -409,13 +456,35 @@ func writeTestResults(r *root.Roots, pkg string, skip bool) error {
 	}
 	summary := fmt.Sprintf("go test ./... -json: packages_pass=%d packages_fail=%d\n", pass, fail)
 	summary += strings.Join(lines, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "gotest-summary.txt"), []byte(summary), 0o644); err != nil {
-		return err
+	ranOK := true
+	if terr != nil && pass == 0 && fail == 0 {
+		// Nothing parseable AND non-zero invocation: the run never happened.
+		ranOK = false
+		rc := -1
+		if ee, ok := terr.(*exec.ExitError); ok {
+			rc = ee.ExitCode()
+		}
+		summary += fmt.Sprintf("INVOCATION_FAILED rc=%d: %v\n", rc, terr)
+		if ee, ok := terr.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+			summary += string(ee.Stderr)
+		}
+		// The machine-readable artifact records the failure too (a zero-byte
+		// gotest.json would be indistinguishable from a write failure).
+		out = []byte(fmt.Sprintf("{\"Action\":\"output\",\"Package\":\"_export\",\"Output\":\"INVOCATION_FAILED rc=%d\\n\"}\n", rc))
 	}
-	run("go", "vet", "./...")
-	run("gofmt", "-l", ".")
-	_ = os.WriteFile(filepath.Join(dir, "version.txt"), []byte(version.Version+"\n"), 0o644)
-	return nil
+	if err := os.WriteFile(filepath.Join(dir, "gotest.json"), out, 0o644); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gotest-summary.txt"), []byte(summary), 0o644); err != nil {
+		return false, err
+	}
+	if err := run("go", "vet", "./..."); err != nil {
+		return false, err
+	}
+	if err := run("gofmt", "-l", "."); err != nil {
+		return false, err
+	}
+	return ranOK, os.WriteFile(filepath.Join(dir, "version.txt"), []byte(version.Version+"\n"), 0o644)
 }
 
 func writeREADME(r *root.Roots, pkg string, res *Result, now time.Time) error {
@@ -436,6 +505,9 @@ func writeREADME(r *root.Roots, pkg string, res *Result, now time.Time) error {
 		sb.WriteString("- " + e + "\n")
 	}
 	sb.WriteString("\n## Notes\n\n")
+	if res.TestsUnavailable {
+		sb.WriteString("- TESTS_UNAVAILABLE: 'go test' could not be executed during this build; test-results/gotest-summary.txt records the invocation failure. Do not treat this package as test-verified.\n")
+	}
 	sb.WriteString("- acceptance-logs/ is a build-time snapshot; the authoritative evidence stays in hub/var/log/acceptance/ on the machine.\n")
 	sb.WriteString("- MANIFEST.md lists every file except itself and SHA256SUMS; SHA256SUMS covers all files except itself.\n")
 	return os.WriteFile(filepath.Join(pkg, "README.md"), []byte(sb.String()), 0o644)
@@ -452,7 +524,9 @@ func writeManifest(pkg string) (int, error) {
 	sb.WriteString("One row per file: sha256, bytes, path.\nMANIFEST.md and SHA256SUMS are excluded (a manifest cannot carry its own hash).\n\n")
 	rows := 0
 	for _, rel := range rels {
-		if rel == "SHA256SUMS" {
+		if rel == "SHA256SUMS" || rel == "MANIFEST.md" {
+			// A manifest cannot carry its own hash: the self row's digest
+			// goes stale on every rerun (audit 02 E-D3, probe 2).
 			continue
 		}
 		sha, size, cerr := fileSHA(filepath.Join(pkg, rel))

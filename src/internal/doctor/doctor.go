@@ -5,6 +5,7 @@ package doctor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,6 +31,21 @@ type Check struct {
 
 func existsDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 func existsAny(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// dirProbe distinguishes the three states required by audit 03 D2:
+// present, absent (ErrNotExist), and unreadable (permission/IO error).
+// Callers must never treat "unreadable" as "absent" — that conflation
+// produced fake passes and one data-risk remediation hint.
+func dirProbe(p string) (present bool, err error) {
+	fi, serr := os.Stat(p)
+	if serr == nil {
+		return fi.IsDir(), nil
+	}
+	if errors.Is(serr, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, serr
+}
 
 type report struct {
 	checks []Check
@@ -80,9 +96,15 @@ func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 
 	// repo boundaries: hub and shared are repos; every project repo is its own repo
 	for _, p := range []string{filepath.Join(r.Sys, ".git"), filepath.Join(r.Shared, ".git")} {
-		if existsDir(p) {
+		present, perr := dirProbe(p)
+		switch {
+		case perr != nil:
+			// "cannot read" is NOT "missing": advising `hub init` here would
+			// re-initialize an existing repository (audit 03 D2).
+			rep.add("repo-boundary", "warn", "block", fmt.Sprintf("%s unreadable: %v (cannot verify; do not initialize over an existing repo)", p, perr))
+		case present:
 			rep.add("repo-boundary", "pass", "block", p)
-		} else {
+		default:
 			rep.add("repo-boundary", "fail", "block", p+" missing (run hub init)")
 		}
 	}
@@ -278,8 +300,10 @@ func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 	// P3: second-SSOT probe — no sqlite artifacts inside shared/, and no
 	// basic-memory default data dir (~/.basic-memory) outside hub/var.
 	var dbHits []string
-	filepath.WalkDir(r.Shared, func(p string, d os.DirEntry, err error) error {
+	var walkErrs []string
+	werr := filepath.WalkDir(r.Shared, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
+			walkErrs = append(walkErrs, fmt.Sprintf("%s: %v", p, err))
 			return nil
 		}
 		if d.IsDir() && d.Name() == ".git" {
@@ -293,7 +317,14 @@ func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 		}
 		return nil
 	})
-	if len(dbHits) > 0 {
+	if werr != nil {
+		walkErrs = append(walkErrs, werr.Error())
+	}
+	if len(walkErrs) > 0 {
+		// Probe over a partially unreadable tree is not a clean result
+		// (audit 03 D2: shared chmod 000 previously produced "no DB/WAL" pass).
+		rep.add("second-ssot", "warn", "warn", "shared/ partially unreadable, probe incomplete: "+strings.Join(walkErrs, "; "))
+	} else if len(dbHits) > 0 {
 		rep.add("second-ssot", "warn", "warn", "sqlite artifacts inside shared/: "+strings.Join(dbHits, " "))
 	} else if home, err := os.UserHomeDir(); err == nil && existsDir(filepath.Join(home, ".basic-memory")) {
 		rep.add("second-ssot", "warn", "warn", filepath.Join(home, ".basic-memory")+" exists outside hub/var (unredirected basic-memory state)")

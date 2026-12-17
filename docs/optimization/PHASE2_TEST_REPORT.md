@@ -87,3 +87,17 @@ RED 证据样例(修复前实测):size 相同内容被篡改的 blob 被 Put 报
 | `go test -race -count=1 ./internal/doctor/ ./internal/session/ ./internal/gc/` | 全 ok |
 
 未通过项目:无。无法运行项目:无。
+
+---
+
+# 第六批测试(2026-12-18)
+
+| 命令 | 结果 |
+|---|---|
+| `go test -count=1 -run <batch6> -v ./internal/{doctor,gc,export,session}` | RED 确认 11 项(staging/sessions/shared 假 pass 与危险指令、lock 被删、清扫假成功、manifest 自指、测试调用假成功、工件吞写、src 缺失假包、索引并发摧毁、零 sha 照收、WalkDir 吞错) |
+| `go build ./... && go vet ./...` | rc=0 |
+| `go test -count=1 ./internal/doctor/ ./internal/gc/ ./internal/export/ ./internal/session/` | 全 ok(doctor 10、gc 6、export 8、session 9) |
+| `go test -count=1 ./...`(全量) | 零失败行,30 包全 ok |
+| `go test -race -count=1 ./internal/{doctor,gc,export,session}` | 全 ok |
+
+未通过项目:无。无法运行项目:无。

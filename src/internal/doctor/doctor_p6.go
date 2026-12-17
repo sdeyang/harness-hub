@@ -5,6 +5,7 @@ package doctor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,8 +38,10 @@ func p6Checks(rep *report, r *root.Roots) {
 	// (components[] array) and P6 schema (component{} singular).
 	stagingRoot := filepath.Join(r.Sys, "var", "integrations", "staging")
 	entries, err := os.ReadDir(stagingRoot)
-	if err != nil {
+	if err != nil && errors.Is(err, os.ErrNotExist) {
 		rep.add("staging-integrity", "pass", "warn", "no staging directory yet")
+	} else if err != nil {
+		rep.add("staging-integrity", "warn", "warn", fmt.Sprintf("staging directory unreadable: %v (cannot verify integrity)", err))
 	} else {
 		var problems []string
 		count := 0

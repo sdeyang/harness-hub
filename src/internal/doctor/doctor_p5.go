@@ -5,6 +5,7 @@
 package doctor
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,18 +22,26 @@ func p5Checks(rep *report, r *root.Roots) {
 	// session shards: shard directories must be named by a machine-id, sealed
 	// shards must carry a manifest, and no event_id may repeat locally.
 	base := session.SessionsRoot(r)
-	if _, err := os.Stat(base); err != nil {
+	if _, err := os.Stat(base); err != nil && errors.Is(err, os.ErrNotExist) {
 		rep.add("session-shards", "pass", "warn", "no session shards yet")
+	} else if err != nil {
+		rep.add("session-shards", "warn", "warn", fmt.Sprintf("sessions root unreadable: %v (cannot verify shards)", err))
 	} else {
 		var problems []string
 		mid, midErr := config.MachineID(r.Sys)
-		harnesses, _ := os.ReadDir(base)
+		harnesses, herr := os.ReadDir(base)
+		if herr != nil {
+			problems = append(problems, fmt.Sprintf("sessions root unreadable: %v", herr))
+		}
 		for _, h := range harnesses {
 			if !h.IsDir() {
 				problems = append(problems, "stray file in sessions root: "+h.Name())
 				continue
 			}
-			devs, _ := os.ReadDir(filepath.Join(base, h.Name()))
+			devs, derr := os.ReadDir(filepath.Join(base, h.Name()))
+			if derr != nil {
+				problems = append(problems, fmt.Sprintf("%s unreadable: %v", h.Name(), derr))
+			}
 			for _, d := range devs {
 				if !d.IsDir() {
 					problems = append(problems, h.Name()+"/"+d.Name()+" (expected <machine-id>/ dir)")
@@ -43,7 +52,10 @@ func p5Checks(rep *report, r *root.Roots) {
 					continue
 				}
 				if midErr == nil && d.Name() == mid {
-					ents, _ := os.ReadDir(filepath.Join(base, h.Name(), d.Name()))
+					ents, eerr := os.ReadDir(filepath.Join(base, h.Name(), d.Name()))
+					if eerr != nil {
+						problems = append(problems, fmt.Sprintf("%s/%s unreadable: %v", h.Name(), d.Name(), eerr))
+					}
 					for _, e := range ents {
 						if strings.HasSuffix(e.Name(), session.SealedExt) {
 							man := strings.TrimSuffix(e.Name(), session.SealedExt) + session.ManifestExt
