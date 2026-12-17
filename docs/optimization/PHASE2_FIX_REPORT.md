@@ -80,3 +80,48 @@ backupState: 正常备份内容断言 / manifest 不可读=错误 / manifest 缺
 
 skillpipe/batch2_test.go: 符号链接文件导入跳过+全根无泄密 / 符号链接目录跳过 / Adopt 符号链接跳过 / AdoptCheck 5 种恶意 from_path(多层 ..、绝对、空、内嵌 ..)全 INVALID 且合法条目不受扰 / 符号链接逃逸 INVALID / Adopt 中途失败零残留+重试自愈 / Import 中途失败零残留 / provenance 不可读时正文零写。
 upcache/batch2_test.go: allowedRepoURL 9 允许 11 拒绝矩阵 / CloneAt 端到端拒绝 ext::(PWNED 文件不出现、无残留目录)。
+
+---
+
+# 第二阶段第三批:中风险数据校验 + 原子写收编(2026-12-18)
+
+## 修复明细
+
+### 1. cas.Put 去重复验内容(审计 07,P1)
+
+- 文件: `internal/cas/cas.go`
+- 缺陷: 去重仅 `st.Size() == size` 即报命中;blob 被篡改(同尺寸异内容)时返回假命中,内容寻址契约被破坏;尺寸不符时旧代码直接 rename **静默覆盖**损坏证据。
+- 修复: 命中路径复算 sha256 比对——同尺寸异内容 → `REJECT ... corrupt (content hashes to ...)`;尺寸不符 → `REJECT ... size mismatch (corrupt blob; not overwritten)`;两条路径都不改动既有 blob(修复是可诊断的有意行为,不是静默副作用)。写入路径补 fsync 链(O_EXCL temp → write → Sync → verify → rename → fsync dir)。
+- 收编说明: blob 落盘**不用** atomicio——其 `.<name>.lock` 锁文件会被 Verify/GC 的 WalkDir 当 blob 计数(该清单无点文件过滤),已在代码注释写明。
+- 兼容性: 正常 put/重复 put 命中协议、0444 权限、目录布局零变化;仅损坏场景由假成功改为显式错误。
+
+### 2. conflict.Scan MachineID 错误传播(审计 07,P1)
+
+- 文件: `internal/conflict/conflict.go`
+- 缺陷: `mid, _ := config.MachineID(r.Sys)` 吞错;machine.toml 缺失/损坏时 mid="" → 三方判定(base/peer/local)静默丢掉本机一侧,真实冲突被当 peer-only 更新放过。
+- 修复: 读取失败 → `conflict scan: machine identity unreadable: %w`,Scan 整体失败,不产出误判报告。
+
+### 3. kbvec.Search 模型一致性门(审计 07,P1)
+
+- 文件: `internal/kbvec/kbvec.go`
+- 缺陷: Search 从不读 `kb_vec_meta`,embedding 模型更换后新旧向量混算,排序静默劣化。
+- 修复: 搜索前读 meta——`model`/`dims` 缺失(旧版索引)→ 显式要求 `hub knowledge embed` 重建;查询向量维 ≠ 索引声明维 → `embedding model mismatch` 显式拒绝;行级向量维与声明不符(混库)→ 显式拒绝。不改向量库 schema。
+- 边界: 空库行为不变(先于门检查);同模型正常搜索路径零变化(测试锁定)。
+- 已知局限(记录 REMAINING): 同维度异模型(如换同名维度模型)无法仅凭 dims 证明,meta 记录构建模型名,端点身份需 /props 类接口,未扩面。
+
+### 4. 手写 tmp+rename 收编 atomicio(审计 07/06 M3,P2)
+
+- 收编(5 处): cas ref 写、bundle writeManifest、conflict writeRecord、session saveIndex、session 分片落位(0444)。session 分片落位同时消除审计 02 High:固定名 `.tmp-` 并发 rename 竞态(atomicio CreateTemp 唯一名 + flock + fsync + verify)。
+- atomicio 扩展: `Options.Mode`(零值=0600 保持既有语义;0444 供只读工件),verify 后 chmod 再 rename,`TestWriteModeOption`/`TestWriteDefaultModeUnchanged` 锁定。
+- 不收编(3 处,注释写明原因): cas blob 落盘(锁文件污染 blob 清单,补内联 fsync 链)、cli p5 cas-get --out(锁文件污染用户工件输出目录,补内联 fsync 链)、cli p5 synclayer 流式写(Render 增量写非常驻内存,补 f.Sync)。
+- 测试: cas ref/bundle manifest/session saveIndex 各一条"写失败不留 .tmp 残留且原文件不变"。
+
+### 5. skillpipe 写 shared 过 SharedContentGuard(审计 06 M8,P2)
+
+- 守卫迁移: `SharedContentGuard`+`machineIdentityTokens` 从 `internal/mcp/policy.go` 移至 `internal/domain/contentguard.go`(域策略,非 MCP 传输层职责;逐字移动,零逻辑改动)。MCP `hub_shared_write` 改调 `domain.SharedContentGuard`,工具名/参数/Schema/拒绝文案零变化(mcp 58 测试全过)。
+- skillpipe: Import/Adopt 每个正文文件读后、落盘前过同一守卫;拒绝走 `writeAborted`(本次新建目录零残留)。`.adopt.json` 的 FromScope 含机器名属 agents 树结构键,不受守卫(与 MCP 语义一致:守卫管正文内容)。
+- 测试: 正文含 HUB_ROOT 路径 → Import/Adopt 拒绝且零残留;干净技能不受扰。
+
+## 第三批新增测试(11 个)
+
+cas/batch3: 同尺寸损坏 blob 拒绝假命中且不覆盖 / 尺寸不符显式错误不覆盖 / ref 写失败零 .tmp 残留。conflict/batch3: machine.toml 删除 → Scan 显式失败 / base 目录零多余工件。kbvec/batch3: meta 清空 → 显式 reindex 错误 / dims 不符 → 显式模型不匹配 / 同模型搜索零影响。atomicio/batch3: Mode 0444 / 默认 0600 不变。session/batch3: saveIndex 失败原文件完好零残留。bundle/batch3: manifest 写失败原文件完好零残留。skillpipe/batch3: 含机器身份正文 Import 拒绝零残留 / 干净技能通过 / Adopt 同拒。

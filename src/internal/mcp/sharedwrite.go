@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"hub/internal/atomicio"
+	"hub/internal/domain"
 )
 
 // sharedWrite is the hub_shared_write implementation. It reuses the exact
@@ -27,7 +28,7 @@ func (s *Server) sharedWrite(kind, path, content string) Result {
 	if err != nil {
 		return reject("%v", err)
 	}
-	if err := SharedContentGuard(s.Roots, []byte(content)); err != nil {
+	if err := domain.SharedContentGuard(s.Roots, []byte(content)); err != nil {
 		return reject("%v", err)
 	}
 	tmp, err := s.stageTemp(content)

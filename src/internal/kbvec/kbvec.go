@@ -449,6 +449,24 @@ func Search(r *root.Roots, query string, limit int, domain, endpoint string) ([]
 		return nil, err
 	}
 	qv := vecs[0]
+	// Model-consistency gate (audit 07): scoring a query embedding against
+	// vectors built by a different model silently degrades ranking. The
+	// index records its identity in kb_vec_meta; refuse to mix.
+	meta, merr := Meta(r)
+	if merr != nil {
+		return nil, fmt.Errorf("read vector metadata: %w", merr)
+	}
+	model, dimsStr := meta["model"], meta["dims"]
+	if model == "" || dimsStr == "" {
+		return nil, fmt.Errorf("vector index has no model metadata (kb_vec_meta missing model/dims) — rerun: hub knowledge embed")
+	}
+	idxDims, derr := strconv.Atoi(dimsStr)
+	if derr != nil || idxDims <= 0 {
+		return nil, fmt.Errorf("vector index dims metadata invalid (%q) — rerun: hub knowledge embed", dimsStr)
+	}
+	if len(qv) != idxDims {
+		return nil, fmt.Errorf("embedding model mismatch: endpoint returns %d dims, index built with model %q (%d dims) — rerun: hub knowledge embed", len(qv), model, idxDims)
+	}
 	where := ""
 	if domain != "" && domain != kbindex.DomainAll {
 		where = " WHERE domain=" + sqlStr(domain)
@@ -480,6 +498,9 @@ func Search(r *root.Roots, query string, limit int, domain, endpoint string) ([]
 		v, err := decodeVec(rw.V)
 		if err != nil {
 			return nil, fmt.Errorf("corrupt vector for %s: %w", rw.Path, err)
+		}
+		if len(v) != idxDims {
+			return nil, fmt.Errorf("vector for %s has %d dims, index declares %d (model %q) — mixed-model index, rerun: hub knowledge embed", rw.Path, len(v), idxDims, model)
 		}
 		sim := cosine(qv, v)
 		snip := rw.Text

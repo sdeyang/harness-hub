@@ -8,11 +8,11 @@
 2. ~~P0 skillpipe `AdoptCheck` FromPath 零校验~~ **已修(第二批)**。
 3. ~~P0 upcache `CloneAt` scheme 白名单~~ **已修(第二批)**。
 4. ~~P1 skillpipe Import/Adopt 无回滚 + Adopt provenance~~ **已修(第二批)**;残余:正文全成功+provenance 写失败时技能暂时无记录,重试经 SKIP 刷新自愈(已测,见 FIX_REPORT 第二批 §3)。
-5. P1 cas.Put 去重仅比 size 不复验内容(已存在损坏 blob 被当命中)。audit/07。
-6. P1 conflict.Scan 忽略 MachineID 错误 → 三方判定退化。audit/07。
-7. P1 kbvec.Search 不读 meta → 换 embedding 模型后新旧向量混算静默劣化。audit/07。
-8. P2 手写 tmp+rename 6 处收编 atomicio(cas ref、bundle、conflict、session×2、cli/p5×2;无 fsync 家族 audit/06 M3)。
-9. P2 skillpipe 写 shared 不过 SharedContentGuard(token 入库实证,audit/06 M8):第二批实施时未处理(任务书第二批条目 2 的"来源内容校验"覆盖了符号链接面,内容守卫门属写路径策略,列入第三批)。
+5. ~~P1 cas.Put 去重仅比 size 不复验内容~~ **已修(第三批)**。
+6. ~~P1 conflict.Scan 忽略 MachineID 错误~~ **已修(第三批)**。
+7. ~~P1 kbvec.Search 不读 meta~~ **已修(第三批)**;已知局限:同维度异模型无法仅凭 dims 证明(meta 记录构建模型名,端点身份需 /props 类接口,未扩面)。
+8. ~~P2 手写 tmp+rename 收编 atomicio~~ **已修(第三批)**:5 处收编+3 处注释保留并补 fsync(cas blob/p5 cas-get/p5 synclayer,原因=锁文件污染清单或工件目录、流式写)。
+9. ~~P2 skillpipe 写 shared 不过 SharedContentGuard~~ **已修(第三批)**:守卫移至 domain,Import/Adopt 正文全过门,MCP 行为零变化。
 
 ## B. 第一批范围内主动延后(调用点吞错,函数本体已修)
 
@@ -33,7 +33,7 @@
 10. P2 atomicio.Sweep 无 mtime 门槛(并发写 temp 被删)。audit/06 M1。
 11. P2 gen.Activate 无目录 fsync 不校验 target;current 切换双实现 temp 名冲突。audit/06 M4/M5。
 12. P2 uplock.RemoveStale Probe→Remove 竞态(接线后修复)。audit/06 M6。
-13. P2 skillpipe 写 shared 不过 SharedContentGuard(token 入库实证)。audit/06 M8。
+13. ~~P2 skillpipe 写 shared 不过 SharedContentGuard~~ **已修(第三批)**(=A9)。
 14. P2 doctor p6 read-only 检查内写 var/backup 测试文件。audit/03。
 15. P2 mcp 审计写失败仅 stderr;schema 拒绝零审计痕迹。audit/05 D-1/D-2。
 16. P3 冗余提取(哈希 7→2、runSQL 收编、sweep 策略统一、porcelain 计数收编、CLI 解析器 7→1、JSON 输出块 28→助手、unquote 去重、LoadTable 合并)。

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"hub/internal/atomicio"
 	"hub/internal/config"
 	"hub/internal/root"
 )
@@ -121,11 +122,46 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return sha, size, false, err
 	}
-	if st, err := os.Stat(target); err == nil && st.Size() == size {
+	if st, err := os.Stat(target); err == nil {
+		// Content-addressed contract: a size match is NOT identity. Re-hash
+		// before declaring a hit so a corrupted blob surfaces instead of
+		// being returned as valid (audit 07). A blob at a hash path is only
+		// ever written by Put; a mismatch means corruption, and we refuse to
+		// overwrite it silently — repair must be a deliberate, diagnosed act.
+		if st.Size() != size {
+			return sha, size, false, fmt.Errorf("REJECT: existing blob %s has size %d, expected %d (corrupt blob; not overwritten)", sha, st.Size(), size)
+		}
+		back, rerr := os.ReadFile(target)
+		if rerr != nil {
+			return sha, size, false, fmt.Errorf("verify existing blob %s: %w", sha, rerr)
+		}
+		if HashBytes(back) != sha {
+			return sha, size, false, fmt.Errorf("REJECT: existing blob %s is corrupt (size matches, content hashes to %s); not overwritten — remove manually after diagnosis", sha, HashBytes(back))
+		}
 		existed = true
 	} else {
+		// atomicio.Write is deliberately NOT used for blob placement: its
+		// per-target lockfile (.<name>.lock) would be counted as a blob by
+		// Verify/GC walks, which have no dot-file filter. Replicate the
+		// durability discipline inline: O_EXCL temp -> write -> fsync ->
+		// verify -> rename -> fsync dir.
 		tmp := filepath.Join(filepath.Dir(target), ".tmp-"+sha)
-		if err := os.WriteFile(tmp, data, 0o444); err != nil {
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o444)
+		if err != nil {
+			return sha, size, false, err
+		}
+		if _, err := f.Write(data); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			return sha, size, false, err
+		}
+		if err := f.Sync(); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			return sha, size, false, fmt.Errorf("fsync blob temp: %w", err)
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(tmp)
 			return sha, size, false, err
 		}
 		// verify before rename: never publish a blob whose content disagrees
@@ -145,6 +181,13 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 		if err := os.Chmod(target, 0o444); err != nil {
 			return sha, size, false, err
 		}
+		if d, derr := os.Open(filepath.Dir(target)); derr == nil {
+			if err := d.Sync(); err != nil {
+				d.Close()
+				return sha, size, false, fmt.Errorf("fsync blob dir: %w", err)
+			}
+			d.Close()
+		}
 	}
 
 	if name != "" {
@@ -161,12 +204,7 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 		if err := os.MkdirAll(refRoot(r), 0o700); err != nil {
 			return sha, size, existed, err
 		}
-		tmp := filepath.Join(refRoot(r), ".tmp-"+name+".json")
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return sha, size, existed, err
-		}
-		if err := os.Rename(tmp, refPath(r, name)); err != nil {
-			os.Remove(tmp)
+		if err := atomicio.Write(refPath(r, name), b, atomicio.Options{}); err != nil {
 			return sha, size, existed, err
 		}
 	}

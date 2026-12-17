@@ -21,6 +21,7 @@ type Options struct {
 	DryRun     bool
 	BackupDir  string        // if non-empty, existing target is copied under BackupDir/<UTC ts>/
 	BackupRel  string        // relative layout inside the backup timestamp dir
+	Mode       os.FileMode   // target permissions; zero means 0600 (use 0444 for read-only artifacts)
 	ChunkDelay time.Duration // test hook: pause between chunks
 	KillAfter  int           // test hook: SIGKILL self after this many bytes written
 	FailVerify bool          // test hook: force post-write verification failure
@@ -123,6 +124,15 @@ func Write(target string, content []byte, opt Options) error {
 	want := sha256.Sum256(content)
 	if got != want {
 		return fmt.Errorf("verify mismatch: temp %s sha %x != content sha %x", tmpName, got, want)
+	}
+	mode := os.FileMode(0o600)
+	if opt.Mode != 0 {
+		mode = opt.Mode
+	}
+	if mode != 0o600 {
+		if err := os.Chmod(tmpName, mode); err != nil {
+			return fmt.Errorf("chmod temp: %w", err)
+		}
 	}
 	if err := os.Rename(tmpName, p); err != nil {
 		return fmt.Errorf("rename: %w", err)

@@ -42,3 +42,19 @@
 未通过项目:无。无法运行项目:无。
 
 RED 证据样例(修复前实测):`adopt followed a symlink; secret landed at .../agent-b/skills/gamma/ref/leak.txt`;`symlinked file was imported — content of an arbitrary host file entered the synced shared domain`;`half-adopted skill left behind ... (collision gate would REJECT the name forever)`。
+
+---
+
+# 第三批测试(2026-12-18)
+
+| 命令 | 结果 |
+|---|---|
+| `go test -count=1 -run <batch3> -v ./internal/{cas,conflict,kbvec,skillpipe}/` | RED 确认:cas 2 炸(假命中/静默覆盖)、conflict 1 炸(吞错)、kbvec 2 炸(无门)、skillpipe 2 炸(token 入库) |
+| `go build ./... && go vet ./...` | rc=0 |
+| `go test -count=1 ./...`(全量并行) | 零失败行,30 包全 ok |
+| 逐包计数 | cas 8(5+3)、conflict 6(4+2)、kbvec 13(10+3)、atomicio 9(7+2)、session 4(3+1)、bundle 5(4+1)、skillpipe 36(33+3)、mcp 58(不变)、domain 4(含守卫迁移后) |
+| `go test -race -count=1 ./internal/{cas,conflict,kbvec,atomicio,session,bundle,skillpipe,mcp}/` | 全 ok |
+
+未通过项目:无。无法运行项目:无。
+
+RED 证据样例(修复前实测):size 相同内容被篡改的 blob 被 Put 报 `existed=true` 假命中;machine.toml 删除后 Scan 返回成功报告(本机一侧静默消失);kb_vec_meta 清空后 Search 照常打分;正文含 `/home/user/...` 的技能经 Import 落入 shared(git+Syncthing 面)。

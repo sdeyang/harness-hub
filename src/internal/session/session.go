@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"hub/internal/atomicio"
 	"hub/internal/config"
 	"hub/internal/root"
 )
@@ -372,11 +373,7 @@ func saveIndex(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".tmp-"+filepath.Base(path))
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicio.Write(path, b, atomicio.Options{})
 }
 
 // SeenPath returns the machine-local event index path.
@@ -485,17 +482,10 @@ func Import(r *root.Roots, fromDir string) (*Report, error) {
 				rep.Notes = append(rep.Notes, "skip (read): "+key)
 				return nil
 			}
-			tmp := filepath.Join(filepath.Dir(target), ".tmp-"+segs[2])
-			if err := os.WriteFile(tmp, data, 0o444); err != nil {
+			// atomicio: unique temp name + flock + fsync + verify (audit 02:
+			// fixed-name .tmp renames raced under concurrent imports).
+			if err := atomicio.Write(target, data, atomicio.Options{Mode: 0o444}); err != nil {
 				rep.Notes = append(rep.Notes, "skip (write): "+key)
-				return nil
-			}
-			if err := os.Rename(tmp, target); err != nil {
-				os.Remove(tmp)
-				rep.Notes = append(rep.Notes, "skip (rename): "+key)
-				return nil
-			}
-			if err := os.Chmod(target, 0o444); err != nil {
 				return nil
 			}
 			// carry the manifest along when present

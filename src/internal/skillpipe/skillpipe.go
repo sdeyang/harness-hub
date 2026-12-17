@@ -455,6 +455,12 @@ func Import(r *root.Roots, from, into string, dryRun bool, w io.Writer) error {
 			if err != nil {
 				return writeAborted(dest, destExisted, err)
 			}
+			// Same content rule as MCP hub_shared_write (audit 06 M8): skill
+			// files sync through git + Syncthing and must not carry
+			// machine-local identity.
+			if err := domain.SharedContentGuard(r, content); err != nil {
+				return writeAborted(dest, destExisted, fmt.Errorf("content policy for %s: %w", relPath, err))
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 				return writeAborted(dest, destExisted, err)
 			}
@@ -801,6 +807,10 @@ func Adopt(r *root.Roots, fromScope, name, intoScope string, dryRun bool, w io.W
 		content, err := os.ReadFile(filepath.Join(srcDir, rel))
 		if err != nil {
 			return res, writeAborted(dstDir, false, err)
+		}
+		// Same content rule as MCP hub_shared_write (audit 06 M8).
+		if err := domain.SharedContentGuard(r, content); err != nil {
+			return res, writeAborted(dstDir, false, fmt.Errorf("content policy for %s: %w", relPath, err))
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return res, writeAborted(dstDir, false, err)

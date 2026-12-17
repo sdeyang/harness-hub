@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -129,38 +128,9 @@ func hasWindowsDrive(p string) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// machineIdentityTokens returns strings that must never appear in synced
-// shared content: this machine's HUB_ROOT, home directory, username in a path
-// context, and hostname.
-func machineIdentityTokens(r *root.Roots) []string {
-	out := []string{r.Root}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		out = append(out, home)
-		if user := filepath.Base(home); user != "" && user != "/" && user != "." {
-			out = append(out, "/home/"+user+"/", "C:\\Users\\"+user)
-		}
-	}
-	if hn, err := os.Hostname(); err == nil && hn != "" {
-		out = append(out, hn)
-	}
-	return out
-}
-
-// SharedContentGuard enforces the shared-domain content rule: files that
-// travel between machines must not carry machine-local absolute paths,
-// usernames or host identity.
-func SharedContentGuard(r *root.Roots, content []byte) error {
-	s := string(content)
-	for _, tok := range machineIdentityTokens(r) {
-		if tok == "" {
-			continue
-		}
-		if strings.Contains(s, tok) {
-			return fmt.Errorf("shared content must not contain machine-local identity %q: shared files are synced across machines (use paths relative to HUB_ROOT)", tok)
-		}
-	}
-	return nil
-}
+// SharedContentGuard moved to internal/domain/contentguard.go (phase-2
+// batch 3): the shared-domain content rule is domain policy, enforced by
+// every shared writer (MCP and skillpipe), not just the MCP transport.
 
 // SharedKindList is exported for tool schemas and docs.
 func SharedKindList() []string {

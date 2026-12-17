@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"hub/internal/atomicio"
 	"hub/internal/config"
 	"hub/internal/root"
 )
@@ -168,11 +169,7 @@ func writeManifest(r *root.Roots, m *Manifest) error {
 	if err := os.MkdirAll(Dir(r), 0o700); err != nil {
 		return err
 	}
-	tmp := filepath.Join(Dir(r), ".tmp-"+m.Bundle+".json")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, manifestPath(r, m.Bundle))
+	return atomicio.Write(manifestPath(r, m.Bundle), b, atomicio.Options{})
 }
 
 // ReadManifest loads the sidecar for a bundle (by name, path or argument).

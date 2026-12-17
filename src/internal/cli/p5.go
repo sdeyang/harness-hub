@@ -262,8 +262,29 @@ func cmdCAS(rootFlag string, args []string) int {
 			errExit(err)
 			return 1
 		}
+		// Durability: O_EXCL temp -> write -> fsync -> rename -> fsync dir.
+		// atomicio.Write is deliberately not used: its per-target lockfile
+		// (.name.lock) would litter the user's artifact output directory.
 		tmp := filepath.Join(filepath.Dir(target), ".tmp-"+filepath.Base(target))
-		if err := os.WriteFile(tmp, blob, 0o444); err != nil {
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o444)
+		if err != nil {
+			errExit(err)
+			return 1
+		}
+		if _, err := f.Write(blob); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			errExit(err)
+			return 1
+		}
+		if err := f.Sync(); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			errExit(err)
+			return 1
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(tmp)
 			errExit(err)
 			return 1
 		}
@@ -271,6 +292,10 @@ func cmdCAS(rootFlag string, args []string) int {
 			os.Remove(tmp)
 			errExit(err)
 			return 1
+		}
+		if d, derr := os.Open(filepath.Dir(target)); derr == nil {
+			d.Sync()
+			d.Close()
 		}
 		fmt.Printf("GOT sha256=%s size=%d -> %s\n", resolved, len(blob), target)
 		return 0
@@ -634,7 +659,19 @@ func cmdSync(rootFlag string, args []string) int {
 			errExit(err)
 			return 1
 		}
-		f.Close()
+		// Streaming output (Render writes incrementally), so atomicio.Write
+		// does not apply; fsync before rename for the same durability goal.
+		if err := f.Sync(); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			errExit(err)
+			return 1
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(tmp)
+			errExit(err)
+			return 1
+		}
 		if err := os.Rename(tmp, target); err != nil {
 			os.Remove(tmp)
 			errExit(err)

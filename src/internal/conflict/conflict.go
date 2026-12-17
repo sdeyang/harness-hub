@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"hub/internal/atomicio"
 	"hub/internal/config"
 	"hub/internal/root"
 )
@@ -186,11 +187,7 @@ func writeRecord(r *root.Roots, rec *MachineRecord) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(BaseDir(r), ".tmp-"+rec.MachineID+".json")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, recordPath(r, rec.MachineID))
+	return atomicio.Write(recordPath(r, rec.MachineID), b, atomicio.Options{})
 }
 
 // Scan performs the three-way comparison over every recorded document.
@@ -218,7 +215,14 @@ func Scan(r *root.Roots) (*ScanReport, error) {
 		}
 		recs = append(recs, rec)
 	}
-	mid, _ := config.MachineID(r.Sys)
+	mid, err := config.MachineID(r.Sys)
+	if err != nil {
+		// The three-way judgement (base / peer / local) needs this
+		// machine's identity to place the local disk truth. Swallowing
+		// this error silently drops the local side and lets real
+		// conflicts pass as peer-only updates (audit 07).
+		return nil, fmt.Errorf("conflict scan: machine identity unreadable: %w", err)
+	}
 	paths := map[string]bool{}
 	for _, rec := range recs {
 		for p := range rec.Docs {
