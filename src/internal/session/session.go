@@ -469,8 +469,31 @@ func Import(r *root.Roots, fromDir string) (*Report, error) {
 			if tsha == sha {
 				rep.ShardsSkipped++
 			} else {
+				// D-S1 (Critical): the incoming payload must not be dropped
+				// while its events are marked ingested — land it under a
+				// disambiguated name so peer events stay reachable, and
+				// never touch the local sealed shard (immutability).
 				rep.ShardConflicts++
-				rep.Notes = append(rep.Notes, "CONFLICT (same shard name, different content, kept both): "+key)
+				ckey := harness + "/" + srcMid + "/" +
+					strings.TrimSuffix(segs[2], SealedExt) + ".conflict-" + sha[:8] + SealedExt
+				ctarget := filepath.Join(SessionsRoot(r), harness, srcMid, filepath.Base(ckey))
+				data, rerr := os.ReadFile(p)
+				if rerr != nil {
+					rep.Notes = append(rep.Notes, "skip (read): "+key)
+					return nil
+				}
+				if werr := atomicio.Write(ctarget, data, atomicio.Options{Mode: 0o444}); werr != nil {
+					rep.Notes = append(rep.Notes, "skip (conflict-copy): "+ckey)
+					return nil
+				}
+				cMan := strings.TrimSuffix(p, SealedExt) + ManifestExt
+				if mb, merr := os.ReadFile(cMan); merr == nil && mb != nil {
+					if werr := os.WriteFile(strings.TrimSuffix(ctarget, SealedExt)+ManifestExt, mb, 0o444); werr != nil {
+						rep.Notes = append(rep.Notes, "note (conflict manifest copy failed): "+ckey)
+					}
+				}
+				rep.Notes = append(rep.Notes, "CONFLICT (same shard name, different content, incoming kept as "+ckey+"): "+key)
+				key = ckey
 			}
 		} else {
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {

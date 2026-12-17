@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hub/internal/atomicio"
 	"hub/internal/config"
+	"hub/internal/gc"
 	"hub/internal/gen"
 	"hub/internal/kbindex"
 	"hub/internal/manifest"
@@ -180,43 +180,21 @@ func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 	checkGitignore(rep, r.Sys, []string{"dist/", "var/", "etc/"})
 	checkGitignore(rep, r.Shared, []string{"data/", "artifacts/"})
 
-	// orphan temp files under hub/var and project var dirs
-	var scanDirs = []string{r.Sys, r.Projects}
-	orphan := 0
-	for _, base := range scanDirs {
-		filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() && filepath.Base(p) == ".git" {
-				return filepath.SkipDir
-			}
-			if !d.IsDir() && strings.HasPrefix(d.Name(), ".tmp-") {
-				orphan++
-			}
-			return nil
-		})
-	}
-	if orphan == 0 {
+	// orphan temp files: the gc whitelist (hub/var/tmp) is the ONLY place
+	// the Hub may delete files (gc.go package doc, AGENTS.md, ADR-0002 §6).
+	// The old implementation swept every directory under hub/var and every
+	// project working tree — Critical data-loss boundary violation
+	// (audit 03 D1). Single policy now: gc.SweepTmp.
+	found, swept, terr := gc.SweepTmp(r, fix)
+	switch {
+	case terr != nil:
+		rep.add("tmp-orphans", "warn", "warn", fmt.Sprintf("scan of %s failed: %v", gc.TmpRel, terr))
+	case found == 0:
 		rep.add("tmp-orphans", "pass", "warn", "none")
-	} else if fix {
-		n := 0
-		for _, base := range scanDirs {
-			filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
-				if err != nil || !d.IsDir() {
-					return nil
-				}
-				if filepath.Base(p) == ".git" {
-					return filepath.SkipDir
-				}
-				c, _ := atomicio.Sweep(p)
-				n += c
-				return nil
-			})
-		}
-		rep.add("tmp-orphans", "pass", "warn", fmt.Sprintf("swept %d", n))
-	} else {
-		rep.add("tmp-orphans", "warn", "warn", fmt.Sprintf("%d .tmp-* orphan(s) (hub doctor --fix)", orphan))
+	case fix:
+		rep.add("tmp-orphans", "pass", "warn", fmt.Sprintf("swept %d", swept))
+	default:
+		rep.add("tmp-orphans", "warn", "warn", fmt.Sprintf("%d .tmp-*/.hub-tmp-* orphan(s) (hub doctor --fix)", found))
 	}
 
 	// project.toml must not be tracked; repo/.hub must be ignored

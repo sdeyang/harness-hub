@@ -157,3 +157,29 @@ cas/batch3: 同尺寸损坏 blob 拒绝假命中且不覆盖 / 尺寸不符显�
 update/batch4_test.go: smoke 恢复失败不得报 ROLLED_BACK(RED LINE)/ 健康恢复行为不变+current 指回 old-gen / 锁标记失败 Detail 含 WARN / apply 历史失败 Detail 含 WARN / stage 历史失败 Notes 含 WARN / rollback 历史失败 Detail 含 WARN / self-update 历史失败 Detail 含 WARN / dirHash 内容敏感 / dirHash 不可读子树显式错误 / dirHash 不可读文件显式错误 / snapshot absent vs unreadable 三分 / 快照间原地损坏检出。
 
 RED 证据(修复前实测):12 项全炸——恢复失败报 ROLLED_BACK;四处历史吞错零痕迹;内容改摘要不变;不可读目录记 absent。
+
+---
+
+# 第二阶段第五批:REMAINING C 组 P0 两项(2026-12-18)
+
+## 修复明细
+
+### 1. doctor --fix 越界 sweep 用户数据(审计 03 D1,Critical)
+
+- 文件: `internal/doctor/doctor.go`(tmp-orphans 检查)、`internal/gc/gc.go`(新增导出 `SweepTmp`)
+- 缺陷(RED 实证): --fix 对 `r.Sys`+`r.Projects` 下**每一个目录**调 `atomicio.Sweep`,实测删除 `hub/var/backup/rollback-x/.tmp-user-file`(回滚证据)、`hub/dist/bin/.tmp-dist-file`、`hub/var/kb/.tmp-kb`、`projects/p1/repo/.tmp-project-file`(用户项目工作树)——违反同仓 `gc.go:32` 明文「hub/var/tmp 是唯一可删目录」与 AGENTS.md/ADR-0002 删除硬边界;无 dry-run、无清单、无确认。
+- 修复: 删除硬边界单一实现——doctor 复用 `gc.SweepTmp(r, fix)`(白名单 `hub/var/tmp` + isLock 保锁 + `.tmp-*`/`.hub-tmp-*` 两前缀),删掉 doctor 自己的两次 WalkDir 与 Sweep 循环;检查项名 `tmp-orphans` 保留(27 PASS + 2 WARN 稳态基线不位移,健康根 found=0 → pass "none" 与旧行为一致)。扫描失败 → warn 显式报错(不再假 pass)。
+- 兼容性: doctor 只产 0/1/2 不变;gc --json 形状零变化(sweepTmp 内部实现未动);`atomicio` 从 doctor 导入移除。
+
+### 2. session Import 分片冲突丢对端事件(审计 02 D-S1,Critical)
+
+- 文件: `internal/session/session.go` Import
+- 缺陷(RED 实证): 同名分片内容冲突时只记 note "kept both"(虚假陈述——盘上只有本机那份),对端事件**未存到任何地方**,却执行 `sidx[key]=sha` + 事件写入 `seen` → 后续真分片被当 duplicate、Inbox 不再提供,对端事件本机永久不可达且系统认为已摄取。触发条件现实存在(克隆 machine.toml 双机同 id、对端删分片后 Seal 编号复用)。
+- 修复: 冲突时来件落消歧名 `<base>.conflict-<sha8>.sealed.jsonl`(atomicio 0444)+ 随带 manifest,索引键与事件记账跟随该副本;本机 sealed 分片零接触(不可变性保持);note 改为 `CONFLICT (same shard name, different content, incoming kept as <key>)`(消灭 "kept both" 假陈述);manifest 副本写失败记 note(不再 `_ =`)。
+- 兼容性: 事件格式/导入协议/文件布局兼容(新增的 `.conflict-*` 文件沿用 SealedExt 后缀,doctor 清单/去重扫描天然覆盖);正常导入与幂等路径零变化(测试锁定 copied=1→skipped=1)。
+
+## 第五批新增测试(4 个)
+
+doctor/batch5: --fix 白名单外四路径用户数据完好+白名单内孤儿删除+锁文件保全+检查名保留(RED 实证 D1 删除)/ 扫描模式只 warn 不删。session/batch5: 同名异内容冲突 → 对端事件落 `.conflict-*` 副本可读回+本机分片逐字节不变+note 无假陈述+副本入索引 / 正常导入与幂等重导行为不变。
+
+RED 证据(修复前实测):`--fix deleted user data at .../hub/var/backup/rollback-x/.tmp-user-file`;`conflicting incoming shard was dropped — peer events e2a/e2b are on no disk, yet were marked ingested`。

@@ -161,6 +161,19 @@ func dirStat(dir string) (files int, bytes int64, newest time.Time, err error) {
 	return files, bytes, newest, err
 }
 
+// SweepTmp reports (and optionally sweeps) orphan temp files inside the
+// single deletion-whitelist directory (hub/var/tmp). Exported for
+// `hub doctor --fix`: the deletion hard boundary must have exactly ONE
+// implementation — doctor's own sweep deleted user .tmp-* files from
+// backup/, dist/, kb/ and project working trees (audit 03 D1, Critical).
+func SweepTmp(r *root.Roots, doSweep bool) (found int, swept int, err error) {
+	rep, err := sweepTmp(filepath.Join(r.Sys, TmpRel), doSweep)
+	if err != nil {
+		return 0, 0, err
+	}
+	return rep.Orphans, rep.Swept, nil
+}
+
 // sweepTmp counts (and with doSweep, removes) orphan temp files under dir.
 // Removal is limited to files whose name matches orphanPrefixes; lock files
 // and every directory are preserved.

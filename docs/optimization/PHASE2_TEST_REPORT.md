@@ -73,3 +73,17 @@ RED 证据样例(修复前实测):size 相同内容被篡改的 blob 被 Put 报
 | `go test -race -count=1 ./internal/update/` | ok |
 
 未通过项目:无。无法运行项目:无。
+
+---
+
+# 第五批测试(2026-12-18)
+
+| 命令 | 结果 |
+|---|---|
+| `go test -count=1 -run <batch5> -v ./internal/doctor/ ./internal/session/` | RED 确认:D1 越界删除实证(backup 证据文件被删)、D-S1 对端事件丢失实证 |
+| `go build ./... && go vet ./...` | rc=0 |
+| `go test -count=1 ./internal/doctor/ ./internal/session/ ./internal/gc/` | 全 ok(doctor 6、session 6、gc 3) |
+| `go test -count=1 ./...`(全量并行) | 零失败行,30 包全 ok |
+| `go test -race -count=1 ./internal/doctor/ ./internal/session/ ./internal/gc/` | 全 ok |
+
+未通过项目:无。无法运行项目:无。

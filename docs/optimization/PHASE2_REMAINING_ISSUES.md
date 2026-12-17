@@ -21,8 +21,8 @@
 
 ## C. 任务书未列的审计发现(建议排期)
 
-1. P0 doctor `--fix` 越界 sweep 用户数据(hub/+projects/ 每目录;违反 gc 白名单)。audit/03 Critical。
-2. P0 session `Import` 分片冲突丢对端事件并标已摄取(数据永久不可达)。audit/02 Critical。
+1. ~~P0 doctor --fix 越界 sweep 用户数据~~ **已修(第五批)**:删除硬边界单一实现 gc.SweepTmp,doctor 复用;RED 实证修复前删 backup 证据/项目工作树文件。
+2. ~~P0 session Import 分片冲突丢对端事件并标已摄取~~ **已修(第五批)**:来件落 `.conflict-<sha8>` 消歧副本+入索引,本机 sealed 零接触,note 消灭 "kept both" 假陈述。
 3. ~~P1 dirHash 只哈希路径 + snapshotUserData 吞错~~ **已修(第四批)**:内容参与摘要(长度前缀防歧义)、遍历/读文件错误显式传播、absent/unreadable/真实变化三分。
 4. P1 `Rollback` 忽略 `--to` 参数;静默假成功;symlink 失败 `return result,nil` 假数据受损;硬编码 HOME。audit/01 H-1..H-4。
 5. P1 gc 删 lock 文件(宣称保护)、清扫失败写成成功。audit/03。
