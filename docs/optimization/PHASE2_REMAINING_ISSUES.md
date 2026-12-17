@@ -16,14 +16,14 @@
 
 ## B. 第一批范围内主动延后(调用点吞错,函数本体已修)
 
-1. P1 `recordApplyVerdict`(transaction.go:423)、`Rollback`(:783)、stage(:181)、`Deactivate`(:981)对 AppendHistory 的 `_ =` 吞错:历史写失败现在无感知(修复前是"静默清空",现在是"静默不追加")。需决策语义:历史是 Rollback 的功能依赖,建议关键化(至少 report.Detail 记录)。
-2. P1 smoke 失败恢复三动作被吞(C-2:transaction.go:392/394/397):恢复失败仍记 ROLLED_BACK、Detail 失真、current 可指向 smoke 失败代。属"恢复失败报告成功"红线,应优先于第二批处理,因任务书第一批未列,记录待批。
+1. ~~P1 AppendHistory 调用点吞错(recordApplyVerdict/stage/Rollback/SelfUpdate)~~ **已修(第四批)**:统一辅助化,`WARN: history append failed` 进 Detail/stage Notes,消灭静默不追加(语义决策见 FIX_REPORT 第四批 §2)。
+2. ~~P1 smoke 失败恢复三吞(C-2,"恢复失败报告成功"红线)~~ **已修(第四批)**:恢复失败 → `RECOVERY_FAILED`+显式 Detail;锁标记失败辅助化 WARN;健康路径零变化。
 
 ## C. 任务书未列的审计发现(建议排期)
 
 1. P0 doctor `--fix` 越界 sweep 用户数据(hub/+projects/ 每目录;违反 gc 白名单)。audit/03 Critical。
 2. P0 session `Import` 分片冲突丢对端事件并标已摄取(数据永久不可达)。audit/02 Critical。
-3. P1 `dirHash` 只哈希路径不哈希内容 + `snapshotUserData` 吞错("用户数据已保全"假阳性;任务书第一阶段点名,第二批任务书未列)。audit/01 C-4。
+3. ~~P1 dirHash 只哈希路径 + snapshotUserData 吞错~~ **已修(第四批)**:内容参与摘要(长度前缀防歧义)、遍历/读文件错误显式传播、absent/unreadable/真实变化三分。
 4. P1 `Rollback` 忽略 `--to` 参数;静默假成功;symlink 失败 `return result,nil` 假数据受损;硬编码 HOME。audit/01 H-1..H-4。
 5. P1 gc 删 lock 文件(宣称保护)、清扫失败写成成功。audit/03。
 6. P1 export 三 High(测试子命令吞错、输出吞写、manifest 自指哈希)。audit/02。

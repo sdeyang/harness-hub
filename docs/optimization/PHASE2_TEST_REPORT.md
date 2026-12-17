@@ -58,3 +58,18 @@ RED 证据样例(修复前实测):`adopt followed a symlink; secret landed at ..
 未通过项目:无。无法运行项目:无。
 
 RED 证据样例(修复前实测):size 相同内容被篡改的 blob 被 Put 报 `existed=true` 假命中;machine.toml 删除后 Scan 返回成功报告(本机一侧静默消失);kb_vec_meta 清空后 Search 照常打分;正文含 `/home/user/...` 的技能经 Import 落入 shared(git+Syncthing 面)。
+
+---
+
+# 第四批测试(2026-12-18)
+
+| 命令 | 结果 |
+|---|---|
+| `go test -count=1 -run <batch4> -v ./internal/update/` | RED 确认:11 项全炸(红线 1、锁标记 WARN 1、历史吞错 4、dirHash/snapshot 5) |
+| `go build ./... && go vet ./...` | rc=0 |
+| `go test -count=1 -run <batch4+健康路径> -v ./internal/update/` | 12/12 PASS |
+| `go test -count=1 ./...`(全量并行) | 零失败行,30 包全 ok |
+| update 包计数 | 46(34 原有+12 新增) |
+| `go test -race -count=1 ./internal/update/` | ok |
+
+未通过项目:无。无法运行项目:无。

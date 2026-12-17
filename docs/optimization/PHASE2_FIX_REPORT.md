@@ -125,3 +125,35 @@ upcache/batch2_test.go: allowedRepoURL 9 允许 11 拒绝矩阵 / CloneAt 端到
 ## 第三批新增测试(11 个)
 
 cas/batch3: 同尺寸损坏 blob 拒绝假命中且不覆盖 / 尺寸不符显式错误不覆盖 / ref 写失败零 .tmp 残留。conflict/batch3: machine.toml 删除 → Scan 显式失败 / base 目录零多余工件。kbvec/batch3: meta 清空 → 显式 reindex 错误 / dims 不符 → 显式模型不匹配 / 同模型搜索零影响。atomicio/batch3: Mode 0444 / 默认 0600 不变。session/batch3: saveIndex 失败原文件完好零残留。bundle/batch3: manifest 写失败原文件完好零残留。skillpipe/batch3: 含机器身份正文 Import 拒绝零残留 / 干净技能通过 / Adopt 同拒。
+
+---
+
+# 第二阶段第四批:update 调用点吞错与 smoke 恢复红线(REMAINING B 组,2026-12-18)
+
+## 修复明细
+
+### 1. smoke 失败恢复三吞(审计 01 C-2,P1,任务书红线)
+
+- 文件: `internal/update/transaction.go` step 14
+- 缺陷(RED 实证): smoke 失败后 pointer 恢复 `atomicSwitch` 被 `_ =` 吞——恢复失败仍记 `ROLLED_BACK`、Detail 声称 "current switched back"、current 实际指向 smoke 失败代。任务书红线「恢复失败,但最终结果仍然报告成功」。
+- 修复: 恢复动作错误收集进 `recoveryErrs`;任一失败 → `Result="RECOVERY_FAILED"` + Detail 含 `RECOVERY FAILED: <动作: 错误>`,绝不报 ROLLED_BACK。`os.Remove` 的 `ErrNotExist` 视为恢复成功(零激活态本已达成)。rolled-back 锁标记写失败为辅助错误(指针已安全):Detail 追加 `WARN: rolled-back marker write failed (release lock still says active)`,不改判定。
+- 兼容性: CLI rc 契约不变(apply 现有 rc:无 err 即 0,`RECOVERY_FAILED` 走 report.Result/Detail,JSON 消费方纯增量状态值);健康恢复路径行为零变化(测试锁定 ROLLED_BACK + current 指回 old-gen)。
+
+### 2. AppendHistory 四个调用点吞错(审计 B-1,P1)
+
+- 语义决策(写入本批): 四个调用点(stage/recordApplyVerdict/Rollback/SelfUpdate)主操作均已先落盘(staging+generation.lock / current 指针+release 锁 / 检查结果直接返回),历史是持久记录 → 全部按**辅助错误**处理:主操作完成,`WARN: history append failed: <err>` 进入返回报告(apply→Detail、stage→新增 `Notes` 字段、rollback→Detail、self-update→Detail),消灭"静默不追加"。
+- `StageResult` 新增 `notes`(omitempty)——JSON 纯增量。
+- 说明: 历史同时是 Rollback 找 prevGen 的数据源,失败可诊断后用户可感知后续 Rollback 的代链可能缺一环;关键化(阻止主操作)会引入"指针已切换但整个命令报错"的更差语义,故不采用。
+
+### 3. dirHash 内容化 + snapshotUserData 三分(审计 01 C-4,P1)
+
+- 文件: `internal/update/transaction.go`
+- 缺陷(RED 实证): dirHash 只哈希相对路径列表——内容原地修改摘要不变(Rollback 完整性校验对"用户数据受损"完全失明);WalkDir 回调吞遍历错误;snapshotUserData 把**一切错误**(含不可读)记成 `"absent"` → before==after 假阳性 "user data preserved"。
+- 修复(任务书逐字要求): 文件顺序确定(sort);相对路径参与摘要;**实际文件内容参与摘要**(长度前缀 `N:` + 内容 + 分隔符,防拼接歧义);WalkDir 遍历错误显式传播;文件读取错误显式传播;读取失败不伪装成功。snapshotUserData 三分:`os.ErrNotExist`→`"absent"`(合法,pre-bootstrap)、不可读/遍历/读文件错误→显式 error(Rollback 直接失败并带目录名)、真实变化→摘要不等→`UserDataPreserved=false`。
+- 测试: 内容变路径不变→摘要变;不可读子树/不可读文件→显式错误;memory 缺失→absent 无错,memory chmod 000→显式错误;两次快照间原地损坏→检出。
+
+## 第四批新增测试(12 个)
+
+update/batch4_test.go: smoke 恢复失败不得报 ROLLED_BACK(RED LINE)/ 健康恢复行为不变+current 指回 old-gen / 锁标记失败 Detail 含 WARN / apply 历史失败 Detail 含 WARN / stage 历史失败 Notes 含 WARN / rollback 历史失败 Detail 含 WARN / self-update 历史失败 Detail 含 WARN / dirHash 内容敏感 / dirHash 不可读子树显式错误 / dirHash 不可读文件显式错误 / snapshot absent vs unreadable 三分 / 快照间原地损坏检出。
+
+RED 证据(修复前实测):12 项全炸——恢复失败报 ROLLED_BACK;四处历史吞错零痕迹;内容改摘要不变;不可读目录记 absent。

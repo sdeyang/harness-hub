@@ -60,6 +60,7 @@ type StageResult struct {
 	FileCount      int             `json:"file_count"`
 	Tests          []LockTest      `json:"tests"`
 	GenerationLock *GenerationLock `json:"generation_lock"`
+	Notes          string          `json:"notes,omitempty"` // auxiliary diagnostics (e.g. history append failures)
 }
 
 // Stage builds an isolated staging generation for a component.
@@ -177,15 +178,20 @@ func stageUnlocked(r *root.Roots, id string, opts StageOptions) (*StageResult, e
 		return nil, fmt.Errorf("write generation lock: %w", err)
 	}
 
-	// 8. Append history
-	_ = AppendHistory(r, HistoryEntry{
+	// 8. Append history. The generation is materialized in staging +
+	// generation.lock, so a history failure is auxiliary: surface it in
+	// Notes, never silent (audit B-1).
+	var notes string
+	if err := AppendHistory(r, HistoryEntry{
 		TimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		Operation:    "stage",
 		ComponentID:  id,
 		Generation:   genID,
 		Result:       stageResult(tests),
 		Detail:       fmt.Sprintf("version=%s commit=%s files=%d", version, commit, fileCount),
-	})
+	}); err != nil {
+		notes = fmt.Sprintf("WARN: history append failed: %v", err)
+	}
 
 	return &StageResult{
 		Generation:     genID,
@@ -197,6 +203,7 @@ func stageUnlocked(r *root.Roots, id string, opts StageOptions) (*StageResult, e
 		FileCount:      fileCount,
 		Tests:          tests,
 		GenerationLock: gl,
+		Notes:          notes,
 	}, nil
 }
 
@@ -388,18 +395,37 @@ func applyExecute(r *root.Roots, id string, comp *manifest.Component, marker *Ap
 		smoke = runSmokeTest
 	}
 	if !smoke(r) {
+		// Recovery is only "rolled back" if the pointer restore SUCCEEDED.
+		// A failed restore leaves current pointing at a smoke-failed
+		// generation: reporting ROLLED_BACK there is the "recovery failed
+		// yet reported success" red line (audit 01 C-2).
+		var recoveryErrs []string
 		if hadPrev {
-			_ = atomicSwitch(CurrentPath(r), prevTarget)
+			if err := atomicSwitch(CurrentPath(r), prevTarget); err != nil {
+				recoveryErrs = append(recoveryErrs, fmt.Sprintf("restore current -> %s: %v", prevTarget, err))
+			}
 		} else {
-			_ = os.Remove(CurrentPath(r))
+			if err := os.Remove(CurrentPath(r)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				recoveryErrs = append(recoveryErrs, fmt.Sprintf("remove current: %v", err))
+			}
 		}
 		gl.Activation = "rolled-back"
-		_ = WriteGenerationLock(releaseDir, &gl)
+		lockErr := WriteGenerationLock(releaseDir, &gl)
 		detail := fmt.Sprintf("smoke-test: post-activation smoke failed; generation %s marked rolled-back", sr.Generation)
 		if hadPrev {
 			detail += fmt.Sprintf("; current switched back to %s", prevTarget)
 		} else {
 			detail += "; no previous generation: current removed (zero-activation state restored)"
+		}
+		if lockErr != nil {
+			// Auxiliary: pointer is safe, the release lock still claims
+			// "active" — keep it diagnosable, do not fail the verdict.
+			detail += fmt.Sprintf("; WARN: rolled-back marker write failed (release lock still says active): %v", lockErr)
+		}
+		if len(recoveryErrs) > 0 {
+			detail += "; RECOVERY FAILED: " + strings.Join(recoveryErrs, "; ")
+			recordApplyVerdict(r, report, "RECOVERY_FAILED", withContext(detail, stepNotes))
+			return report, nil
 		}
 		recordApplyVerdict(r, report, "ROLLED_BACK", withContext(detail, stepNotes))
 		return report, nil
@@ -416,18 +442,22 @@ func applyExecute(r *root.Roots, id string, comp *manifest.Component, marker *Ap
 }
 
 // recordApplyVerdict sets the terminal verdict on the report and appends the
-// matching history entry (step 15).
+// matching history entry (step 15). The verdict itself is materialized in
+// the current pointer + release lock, so a history failure is auxiliary —
+// it must be diagnosable in Detail, never silent (audit B-1).
 func recordApplyVerdict(r *root.Roots, report *ApplyReport, result, detail string) {
 	report.Result = result
 	report.Detail = detail
-	_ = AppendHistory(r, HistoryEntry{
+	if err := AppendHistory(r, HistoryEntry{
 		TimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		Operation:    "apply",
 		ComponentID:  report.ComponentID,
 		Generation:   report.Generation,
 		Result:       result,
 		Detail:       detail,
-	})
+	}); err != nil {
+		report.Detail += fmt.Sprintf("; WARN: history append failed: %v", err)
+	}
 }
 
 // withContext appends step notes to a verdict detail.
@@ -814,13 +844,17 @@ func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 		result.Detail = "rollback incomplete: check user data and smoke test"
 	}
 
-	// Record history
-	_ = AppendHistory(r, HistoryEntry{
+	// Record history. The pointer switch is already materialized above, so
+	// a history failure is auxiliary: surface it in Detail, never silent
+	// (audit B-1: Rollback's prevGen lookup reads this file later).
+	if err := AppendHistory(r, HistoryEntry{
 		TimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		Operation:    "rollback",
 		Result:       map[bool]string{true: "ROLLED_BACK", false: "FAILED"}[result.Success],
 		Detail:       result.Detail,
-	})
+	}); err != nil {
+		result.Detail += fmt.Sprintf("; WARN: history append failed: %v", err)
+	}
 
 	return result, nil
 }
@@ -830,17 +864,24 @@ func snapshotUserData(r *root.Roots) (string, error) {
 	var paths []string
 	paths = append(paths, filepath.Join(r.Shared, "memory"))
 	paths = append(paths, filepath.Join(r.Shared, "knowledge"))
-	paths = append(paths, filepath.Join(r.Projects))
+	paths = append(paths, r.Projects)
 
 	var hashes []string
 	for _, p := range paths {
 		h, err := dirHash(p)
-		if err != nil {
-			// Directory may not exist; that's ok
+		if err == nil {
+			hashes = append(hashes, h)
+			continue
+		}
+		// Tri-state (audit 01 C-4): legitimately absent (pre-bootstrap) is
+		// "absent"; an unreadable tree is an ERROR. Recording an unreadable
+		// dir as "absent" makes before==after and yields the false-positive
+		// "user data preserved".
+		if errors.Is(err, os.ErrNotExist) {
 			hashes = append(hashes, "absent")
 			continue
 		}
-		hashes = append(hashes, h)
+		return "", fmt.Errorf("snapshot %s: %w", p, err)
 	}
 	return strings.Join(hashes, ":"), nil
 }
@@ -850,20 +891,37 @@ func dirHash(dir string) (string, error) {
 		return "", err
 	}
 	var files []string
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	// Traversal errors (unreadable subtree) are surfaced, not skipped: a
+	// hash computed over a partial tree must never masquerade as complete.
+	if err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if !d.IsDir() {
-			rel, _ := filepath.Rel(dir, path)
+			rel, rerr := filepath.Rel(dir, path)
+			if rerr != nil {
+				return rerr
+			}
 			files = append(files, rel)
 		}
 		return nil
-	})
-	sort.Strings(files)
+	}); err != nil {
+		return "", fmt.Errorf("walk %s: %w", dir, err)
+	}
+	sort.Strings(files) // deterministic order
 	h := sha256.New()
 	for _, f := range files {
 		h.Write([]byte(f))
+		h.Write([]byte{0})
+		// Content participates in the digest (audit 01 C-4): a path-only
+		// hash misses in-place edits, so the rollback integrity check was
+		// blind to exactly the corruption it exists to detect.
+		data, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			return "", fmt.Errorf("read %s for hash: %w", filepath.Join(dir, f), err)
+		}
+		fmt.Fprintf(h, "%d:", len(data))
+		h.Write(data)
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -1012,13 +1070,16 @@ func SelfUpdate(r *root.Roots, offline bool) (*SelfUpdateResult, error) {
 	result.Detail = fmt.Sprintf("self-update check: %d current, %d available, %d offline, %d drift",
 		countStatus(report.Results, StatusCurrent), len(result.Updated), countStatus(report.Results, StatusOffline), countStatus(report.Results, StatusDrift))
 
-	// Record history
-	_ = AppendHistory(r, HistoryEntry{
+	// Record history (auxiliary: the check result is returned to the
+	// caller; a failed record must be diagnosable, never silent).
+	if err := AppendHistory(r, HistoryEntry{
 		TimestampUTC: time.Now().UTC().Format(time.RFC3339),
 		Operation:    "self-update",
 		Result:       "CHECKED",
 		Detail:       result.Detail,
-	})
+	}); err != nil {
+		result.Detail += fmt.Sprintf("; WARN: history append failed: %v", err)
+	}
 
 	return result, nil
 }
