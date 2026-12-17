@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"hub/internal/root"
 	"hub/internal/uplock"
@@ -112,12 +113,13 @@ func p6Checks(rep *report, r *root.Roots) {
 			rep.add("backup-availability", "warn", "warn", "backup parent dir missing")
 		}
 	} else {
-		// Check writability
-		testFile := filepath.Join(backupDir, ".p6-write-test")
-		if err := os.WriteFile(testFile, []byte("test"), 0o600); err != nil {
-			rep.add("backup-availability", "warn", "warn", fmt.Sprintf("backup dir not writable: %v", err))
+		// Check writability WITHOUT writing (audit 03 D5): this package is
+		// documented "All read-only", runs under `hub status` and
+		// `hub_doctor`, and the old probe file landed in the rollback
+		// evidence dir (gc counted the residue; concurrent runs raced).
+		if aerr := syscall.Access(backupDir, 0x2 /* W_OK */); aerr != nil {
+			rep.add("backup-availability", "warn", "warn", fmt.Sprintf("backup dir not writable: %v", aerr))
 		} else {
-			os.Remove(testFile)
 			rep.add("backup-availability", "pass", "warn", "backup dir exists and is writable")
 		}
 	}

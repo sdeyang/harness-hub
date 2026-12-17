@@ -1,39 +1,36 @@
-# NEXT_TASK_PROMPT — 第二阶段第七批:C 组收尾 P1 + P2 批量
+# NEXT_TASK_PROMPT — 第二阶段第八批(最后批):P3 冗余提取与删除候选
 
-前置状态: 第一至六批已完成。A/B 组清零;C 组 P0 清零;C 组 P1 仅剩 CLI 两项(需用户批准,见下)与本批任务 1。基线 `go build/vet/test -count=1 ./...` 全绿(30 包),改动包 `-race` 干净。现场先读 `hub/docs/optimization/PHASE2_REMAINING_ISSUES.md`(C 组 4/10-15)、`audit/01-update.md`(H-1..H-4)、`audit/06-fs-core.md`(M1/M4/M5/M6)、`audit/03-doctor-gc-status.md`、`audit/05-mcp.md`(D-1/D-2)。
+前置状态: 第一至七批已完成。A/B 组清零;C 组 P0/P1/P2 清零,仅剩 CLI 两项(需用户批准,持续挂起)。基线 `go build/vet/test -count=1 ./...` 全绿(30 包),改动包 `-race` 干净。现场先读 `hub/docs/optimization/PHASE2_REMAINING_ISSUES.md`(16-19)、`audit/04-cli.md`、`audit/06-fs-core.md`、`audit/07-data-modules.md`。
 
-执行纪律与前六批相同: 每问题先复现(RED)再加回归测试后修复;不改 CLI/MCP/数据格式兼容;不新增依赖;不为过测试弱化断言;批末 `go build ./... && go vet ./... && go test -count=1 ./...` + 改动包 `-race`;完成即停止等待确认。
+执行纪律与前七批相同: 每问题先复现(RED)再加回归测试后修复;不改 CLI/MCP/数据格式兼容;不新增依赖;不为过测试弱化断言;批末 `go build ./... && go vet ./... && go test -count=1 ./...` + 改动包 `-race`;完成即停止等待确认。
 
-## 任务 1(P1):update Rollback 四缺陷(审计 01 H-1..H-4)
+## 任务 1(P3):冗余提取(行为零变化的收编,逐项现场证明)
 
-- 位置: `internal/update/transaction.go` Rollback 路径。
-- H-1: `--to` 参数被忽略(回滚目标不受控);H-2: 失败路径静默假成功;H-3: symlink 切换失败 `return result, nil`(报告成功而数据受损);H-4: 硬编码 HOME(用户目录不可重定位,测试不可注入)。
-- 修复: 目标校验(不存在/不匹配 → 显式错误,rc 语义按现有 CLI 契约);失败必带错误返回;symlink 失败传播;HOME 经 root/config 解析注入。回滚是数据安全红线路径,RED 逐条实证后修。
+- 哈希计算 7 处 → 2 处收口(sha256 文件哈希家族;注意各调用点的 size/流式差异)。
+- `runSQL` 收编(kbindex/kbvec 重复的 sql.DB 打开/关闭样板)。
+- CLI 参数解析器 7 套 → 1 套(保持每命令现有接受面与 rc 完全一致,extractFlags 语义不动——其未知 flag 问题属 C8 需批准)。
+- JSON 输出块 28 处 → 统一助手(输出字节序不变,用现有测试快照锁定)。
+- unquote 去重、LoadTable 合并(现场核实调用者后)。
 
-## 任务 2(P2):fs 核心四项(审计 06 M1/M4/M5/M6)
+## 任务 2(P3):删除候选执行(每项先证明:无调用者、无外部兼容依赖、无隐含安全职责、删除不影响他模块;证不了就保留只优化)
 
-- M1: `atomicio.Sweep` 无 mtime 门槛(并发写入中的 temp 被扫走)→ 加最小年龄门槛(如 ≥1h,常量命名+注释;门槛内文件本轮不删,下次清扫)。
-- M4: `gen.Activate` 无目录 fsync、不校验 target 完整性 → 补 fsync 与 target 校验(注意:激活后禁止对真实根跑 96/97 gate,单测覆盖)。
-- M5: current 切换双实现且 temp symlink 名冲突 → 收编为单实现(原子 rename 语义不变)。
-- M6: `uplock.RemoveStale` Probe→Remove 竞态 → 以 O_EXCL/原子语义消除 TOCTOU。
+- `update.WriteJSON`(审计:零调用者)。
+- `gen.NewStagingID`/`NewStagingDir`(现场 grep 证明)。
+- `pathsec.SafeJoin`(被 Within/EvalSymlinks 取代后是否零调用)。
+- 条件项: `gen.SweepOrphanLinkTemp`、`uplock.RemoveStale`(第七批已修实现,确认生产调用者后再定去留)。
+- `internal atomic-write`/`sweep` 子命令去留(若删除=CLI 面收缩,须用户批准;默认保留)。
 
-## 任务 3(P2):doctor p6 read-only 检查内写测试文件(审计 03)
+## 任务 3(P3):文档与测试缺口
 
-- 位置: `doctor_p6.go` 在 read-only 检查中向 `var/backup` 写探针测试文件 → 改为只读探测(os.Access/Stat),不产生任何落盘副作用;检查项名与条数不变。
-
-## 任务 4(P2):mcp 审计缺口(审计 05 D-1/D-2)
-
-- 审计写失败仅 stderr 打印 → 结构化上报(工具结果 note 或 status 字段,不改工具 Schema);schema 校验拒绝的请求零审计痕迹 → 拒绝也入审计(记录 tool 名+拒绝原因,不记参数值)。
+- 帮助文本补全(8 子命令 + 5 参数)、STATE.md rc=3 清单补全(注意 AGENTS.md 受保护,写入需用户授权流程)。
+- mcp toolList 拆分(410 行单函数 → 按区块,行为零变化)、双重 REJECT 前缀修复(cas 包去前缀或 MCP 剥前缀,择一,文本面行为)。
+- 测试缺口补强: project.Archive 确定性、integration.Verify 四态、mcp 并发/ServeStdio、doctor --fix 路径(已有部分,补缺口)。
 
 ## 需要用户批准才动的项(持续挂起)
 
-- C8 CLI `extractFlags` 静默丢未知 flag(修复=未知 flag 报错,改 rc 语义)。
+- C8 CLI `extractFlags` 静默丢未知 flag(修复改 rc 语义)。
 - C9 CLI `internal current-activate` 接入激活审批门(安全门变更)。
-
-## 明确不在本批
-
-P3 全部(冗余提取:哈希 7→2/runSQL/CLI 解析器 7→1/JSON 输出块 28→助手;删除候选执行:update.WriteJSON、gen.NewStagingID/NewStagingDir、pathsec.SafeJoin,条件项 gen.SweepOrphanLinkTemp、uplock.RemoveStale;帮助文本补全;测试缺口补强)→ 第八批(最后批,须逐项证明调用者/兼容性/安全职责后方可删)。
 
 ## 交付物
 
-更新 PHASE2_FIX_REPORT.md / PHASE2_TEST_REPORT.md / PHASE2_REMAINING_ISSUES.md / NEXT_TASK_PROMPT.md(第八批 = P3)。提交按 AGENTS.md 内联身份,hub 源码变更同轮跑 `hub/integrations/hub-publish-public.sh`。
+更新 PHASE2_FIX_REPORT.md / PHASE2_TEST_REPORT.md / PHASE2_REMAINING_ISSUES.md(收口:全清单终态)/ NEXT_TASK_PROMPT.md(改为「第二阶段完成,遗留决策清单」)。提交按 AGENTS.md 内联身份,hub 源码变更同轮跑 `hub/integrations/hub-publish-public.sh`。批末附第二阶段总结:22 项缺陷基线 → 修复统计、兼容性清单、挂起决策项。

@@ -71,25 +71,42 @@ func randSuffix() string {
 	return hex.EncodeToString(b)
 }
 
-// Activate atomically points `current` at target (an absolute path inside the
-// same integrations tree by convention). Implementation: symlink to a unique
-// temp name in the SAME directory, then rename over `current`. A crash before
-// rename leaves only an orphan .tmp-current-* link (swept); a crash after
-// rename leaves the new state. There is no window where current is absent.
-func (l Layout) Activate(target string) error {
-	dir := filepath.Dir(l.Current)
+// AtomicSwitch points currentPath at target atomically: a unique temp
+// symlink in the SAME directory, then rename over currentPath, then fsync
+// the parent directory (crash-persist the new pointer). Single
+// implementation for gen AND update (audit 06 M5: two implementations with
+// diverging temp-name conventions; the update side also used a fixed name
+// that collided under concurrency). A crash before rename leaves only an
+// orphan .tmp-current-* link (swept); there is no window where current is
+// absent.
+func AtomicSwitch(currentPath, target string) error {
+	dir := filepath.Dir(currentPath)
 	if _, err := os.Stat(dir); err != nil {
-		return fmt.Errorf("integrations dir missing: %w", err)
+		return fmt.Errorf("directory missing for %s: %w", currentPath, err)
 	}
 	tmp := filepath.Join(dir, ".tmp-current-"+randSuffix())
 	if err := os.Symlink(target, tmp); err != nil {
 		return fmt.Errorf("temp symlink: %w", err)
 	}
-	if err := os.Rename(tmp, l.Current); err != nil {
+	if err := os.Rename(tmp, currentPath); err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("rename: %w", err)
 	}
+	if d, derr := os.Open(dir); derr == nil {
+		_, _ = d.Sync(), d.Close()
+	}
 	return nil
+}
+
+// Activate atomically points `current` at target (an absolute path inside
+// the same integrations tree by convention). The target must exist:
+// pointing current at a missing generation turns every consumer into a
+// failure after the switch (audit 06 M4).
+func (l Layout) Activate(target string) error {
+	if fi, err := os.Stat(target); err != nil || !fi.IsDir() {
+		return fmt.Errorf("activate target missing: %s", target)
+	}
+	return AtomicSwitch(l.Current, target)
 }
 
 // TryActivate runs health() first and switches only when it passes.

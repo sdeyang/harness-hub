@@ -12,10 +12,14 @@ import (
 	"strings"
 	"testing"
 
+	"hub/internal/atomicio"
 	"hub/internal/gc"
 )
 
 func TestFixSweepStaysInWhitelist(t *testing.T) {
+	old := atomicio.SweepMinAge
+	atomicio.SweepMinAge = 0
+	t.Cleanup(func() { atomicio.SweepMinAge = old })
 	r := setupHealthy(t)
 	// User data bearing .tmp-* names OUTSIDE hub/var/tmp:
 	protected := []string{

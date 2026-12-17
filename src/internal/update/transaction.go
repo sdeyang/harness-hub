@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"hub/internal/gen"
 	"hub/internal/integration"
 	"hub/internal/manifest"
 	"hub/internal/root"
@@ -707,16 +708,10 @@ func copyFile(src, dst string, mode os.FileMode) error {
 // atomicSwitch points currentPath at target via same-directory temp symlink
 // + rename (UPDATE-POLICY.md §1 step 13; mirrors Rollback's switch-back).
 func atomicSwitch(currentPath, target string) error {
-	tmpLink := currentPath + ".apply.tmp"
-	_ = os.Remove(tmpLink) // clear a stale temp from a crashed run
-	if err := os.Symlink(target, tmpLink); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpLink, currentPath); err != nil {
-		os.Remove(tmpLink)
-		return err
-	}
-	return nil
+	// Single atomic-swap implementation shared with gen (audit 06 M5: two
+	// implementations with diverging temp-name conventions; the update-side
+	// fixed name collided under concurrency and left .rollback.tmp residue).
+	return gen.AtomicSwitch(currentPath, target)
 }
 
 // readCurrentTarget returns the current pointer's symlink target, if present.
@@ -807,24 +802,83 @@ func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 		return nil, fmt.Errorf("snapshot user data: %w", err)
 	}
 
-	// If current exists and we have a previous generation, switch back
-	if currentTarget != "" && prevGen != "" {
-		prevPath := filepath.Join(StagingRoot(r), prevGen)
-		if _, err := os.Stat(prevPath); err == nil {
-			// Atomic switch back
-			tmpLink := currentPath + ".rollback.tmp"
-			if err := os.Symlink(prevPath, tmpLink); err != nil {
-				result.Detail = fmt.Sprintf("symlink failed: %v", err)
-				return result, nil
+	// Resolve the rollback target. --to wins when given (audit 01 H-1:
+	// opts.ToGeneration used to be silently ignored and the code always picked
+	// prev from history); the default stays the previously activated generation.
+	targetGen := opts.ToGeneration
+	if targetGen != "" {
+		found := false
+		for _, h := range history {
+			if h.Operation == "apply" && h.Result == "ACTIVATED" && h.Generation == targetGen {
+				found = true
+				break
 			}
-			if err := os.Rename(tmpLink, currentPath); err != nil {
-				os.Remove(tmpLink)
-				result.Detail = fmt.Sprintf("rename failed: %v", err)
-				return result, nil
-			}
-			result.PreviousGeneration = prevGen
-			result.CurrentGeneration = currentTarget
 		}
+		if !found {
+			result.Detail = fmt.Sprintf("rollback refused: target %q was never activated (no such entry in history)", targetGen)
+			_ = AppendHistory(r, HistoryEntry{
+				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
+			})
+			return result, nil
+		}
+	} else {
+		targetGen = prevGen
+	}
+
+	// If current exists, switch back to the target. A skipped switch is a
+	// failure with a named cause, never a silent success (audit 01 H-2).
+	if currentTarget != "" {
+		if targetGen == "" {
+			result.Detail = fmt.Sprintf("rollback refused: no previous activated generation in history (current=%s)", currentTarget)
+			_ = AppendHistory(r, HistoryEntry{
+				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
+			})
+			return result, nil
+		}
+		if targetGen == currentTarget {
+			result.Detail = fmt.Sprintf("rollback refused: target %q is the current generation", targetGen)
+			_ = AppendHistory(r, HistoryEntry{
+				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
+			})
+			return result, nil
+		}
+		// Activated generations live in releases/ (apply moves them there);
+		// staging/ is the fallback for pre-move states (audit 01: the old
+		// code targeted staging/ only and drifted from where apply lands).
+		targetPath := filepath.Join(ReleasesRoot(r), targetGen)
+		if st, serr := os.Stat(targetPath); serr != nil || !st.IsDir() {
+			if st2, serr2 := os.Stat(filepath.Join(StagingRoot(r), targetGen)); serr2 == nil && st2.IsDir() {
+				targetPath = filepath.Join(StagingRoot(r), targetGen)
+			} else {
+				targetPath = ""
+			}
+		}
+		if targetPath == "" {
+			result.Detail = fmt.Sprintf("rollback refused: target generation dir missing under releases/ and staging/: %s", targetGen)
+			_ = AppendHistory(r, HistoryEntry{
+				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
+			})
+			return result, nil
+		}
+		if err := atomicSwitch(currentPath, targetPath); err != nil {
+			// H-3: the pointer was NOT switched. This is a critical failure:
+			// return the error — never a zero-field result claiming success.
+			herr := AppendHistory(r, HistoryEntry{
+				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+				Operation:    "rollback", Result: "FAILED",
+				Detail: fmt.Sprintf("switch failed, current left at %s: %v", currentTarget, err),
+			})
+			if herr != nil {
+				return nil, fmt.Errorf("rollback switch failed (current left at %s): %v; history append also failed: %v", currentTarget, err, herr)
+			}
+			return nil, fmt.Errorf("rollback switch failed (current left at %s): %w", currentTarget, err)
+		}
+		result.PreviousGeneration = targetGen
+		result.CurrentGeneration = currentTarget
 	}
 
 	// Verify user data preserved
@@ -958,11 +1012,22 @@ func smokeVerdict(out string, err error) bool {
 	return true
 }
 
+// smokeEnv builds the smoke-test environment from the RUNNING user
+// (audit 01 H-4: HOME was pinned to /home/user, distorting the activation
+// gate on every other machine and making the path untestable).
+func smokeEnv() []string {
+	env := os.Environ()
+	if home, err := os.UserHomeDir(); err == nil {
+		env = append(env, "HOME="+home)
+	}
+	return env
+}
+
 func runSmokeTest(r *root.Roots) bool {
 	// Bootstrap smoke: verify hub binary runs, doctor passes (or warns only
 	// on the legitimate post-activation readiness check).
 	cmd := exec.Command("hub", "doctor")
-	cmd.Env = append(os.Environ(), "HOME=/home/user")
+	cmd.Env = smokeEnv()
 	out, err := cmd.CombinedOutput()
 	return smokeVerdict(string(out), err)
 }

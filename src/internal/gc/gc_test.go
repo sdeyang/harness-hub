@@ -8,11 +8,17 @@ import (
 
 	"hub/internal/cas"
 	"hub/internal/hubinit"
+	"hub/internal/atomicio"
 	"hub/internal/root"
 )
 
 func newRoots(t *testing.T) *root.Roots {
 	t.Helper()
+	// Sweep tests create fresh temps and sweep immediately: disable the
+	// production age threshold (audit 06 M1) for the duration of the test.
+	old := atomicio.SweepMinAge
+	atomicio.SweepMinAge = 0
+	t.Cleanup(func() { atomicio.SweepMinAge = old })
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("HUB_ROOT", "")
 	base := t.TempDir()

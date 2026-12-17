@@ -101,6 +101,9 @@ func TestVerifyFailureLeavesNoTemp(t *testing.T) {
 }
 
 func TestSweep(t *testing.T) {
+	old := SweepMinAge
+	SweepMinAge = 0
+	defer func() { SweepMinAge = old }()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, ".tmp-f-111"), []byte("x"), 0o600)
 	os.WriteFile(filepath.Join(dir, ".tmp-f-222"), []byte("x"), 0o600)

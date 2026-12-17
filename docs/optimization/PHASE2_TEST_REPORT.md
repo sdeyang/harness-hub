@@ -101,3 +101,18 @@ RED 证据样例(修复前实测):size 相同内容被篡改的 blob 被 Put 报
 | `go test -race -count=1 ./internal/{doctor,gc,export,session}` | 全 ok |
 
 未通过项目:无。无法运行项目:无。
+
+---
+
+# 第七批测试(2026-12-18)
+
+| 命令 | 结果 |
+|---|---|
+| `go test -count=1 -run <batch7> -v ./internal/{update,atomicio,gc,gen,uplock,doctor,mcp}` | RED 确认(--to 忽略实证、H-2 假陈述、H-3 nil 谎报、H-4 硬编码 HOME、门槛缺失、Activate 指向缺失代、锁竞态删除、探针文件落证据目录、审计缺口不可见) |
+| `go build ./... && go vet ./...` | rc=0 |
+| `go test -count=1 ./internal/update/ ./internal/gen/ ./internal/uplock/ ./internal/atomicio/ ./internal/gc/ ./internal/doctor/ ./internal/mcp/` | 全 ok(update 52、gen+uplock+atomicio 23、gc 7、doctor 11、mcp 59) |
+| `go test -count=1 ./...`(全量) | 零失败行,30 包全 ok |
+| `go test -race -count=1` 改动 7 包 | 全 ok |
+
+fixture 适配说明(断言零削弱):gen 两测试补建激活目标目录(M4 新增校验的合法前置);gc/doctor/atomicio 清扫测试经 `SweepMinAge=0` seam 显式表达即时清扫;batch4 Rollback 历史测试补 old-gen ACTIVATED 条目(H-1 目标解析以 history 为据)。
+未通过项目:无。无法运行项目:无。

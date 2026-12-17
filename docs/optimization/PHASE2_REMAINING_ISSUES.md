@@ -25,18 +25,18 @@
 2. ~~P0 session Import 分片冲突丢对端事件并标已摄取~~ **已修(第五批)**:来件落 `.conflict-<sha8>` 消歧副本+入索引,本机 sealed 零接触,note 消灭 "kept both" 假陈述。
 3. ~~P1 dirHash 只哈希路径 + snapshotUserData 吞错~~ **已修(第四批)**:内容参与摘要(长度前缀防歧义)、遍历/读文件错误显式传播、absent/unreadable/真实变化三分。
 3b. ~~P1 doctor 不存在/无法读取系统性混同(审计 03 D2)~~ **已修(第六批)**:dirProbe 三分,不可读 → warn 显式且无危险指令;检查项名与条数不变。
-4. P1 `Rollback` 忽略 `--to` 参数;静默假成功;symlink 失败 `return result,nil` 假数据受损;硬编码 HOME。audit/01 H-1..H-4。
+4. ~~P1 Rollback 忽略 --to;静默假成功;symlink 失败 return result,nil;硬编码 HOME~~ **已修(第七批)**:--to 校验生效、拒绝面全显式+FAILED 历史、切换失败返回错误、smokeEnv 取真实 HOME;目标目录 releases→staging 兜底(修漂移)。
 5. ~~P1 gc 删 lock 文件(宣称保护)、清扫失败写成成功~~ **已修(第六批)**:删除集与 isLock 口径统一,清扫失败显式报错。
 6. ~~P1 export 三 High~~ **已修(第六批)**:INVOCATION_FAILED+TestsUnavailable、工件写全传播+必需清单断言、MANIFEST 排除自身、src 缺失显式失败(含 vet/gofmt 工件文件名净化)。
 7. ~~P1 session 索引无并发保护、manifest 零校验、WalkDir 吞错~~ **已修(第六批)**:session.lock LOCK_EX 包 Seal/Import、sha 与 manifest 声明比对不符即跳、遍历错误逐目录记 note。
 8. P1 CLI `extractFlags` 静默丢未知 flag(拼错 --dry-run 进真实执行;修复改 rc,需用户批准)。audit/04 D1。
 9. P1 CLI `internal current-activate` 绕过激活审批门(建议:接入 approval 检查 + help 列出)。audit/04 D4。
-10. P2 atomicio.Sweep 无 mtime 门槛(并发写 temp 被删)。audit/06 M1。
-11. P2 gen.Activate 无目录 fsync 不校验 target;current 切换双实现 temp 名冲突。audit/06 M4/M5。
-12. P2 uplock.RemoveStale Probe→Remove 竞态(接线后修复)。audit/06 M6。
+10. ~~P2 atomicio.Sweep 无 mtime 门槛~~ **已修(第七批)**:SweepMinAge=1h 包变量,Sweep 与 gc.sweepTmp 同门。
+11. ~~P2 gen.Activate 无目录 fsync 不校验 target;current 切换双实现~~ **已修(第七批)**:AtomicSwitch 单一实现(随机 temp+fsync),Activate 校验 target,update 侧收编委托。
+12. ~~P2 uplock.RemoveStale Probe→Remove 竞态~~ **已修(第七批)**:flock on fd + inode 复验(SameFile)后才删,竞态注入测试锁定。
 13. ~~P2 skillpipe 写 shared 不过 SharedContentGuard~~ **已修(第三批)**(=A9)。
-14. P2 doctor p6 read-only 检查内写 var/backup 测试文件。audit/03。
-15. P2 mcp 审计写失败仅 stderr;schema 拒绝零审计痕迹。audit/05 D-1/D-2。
+14. ~~P2 doctor p6 read-only 检查内写 var/backup 测试文件~~ **已修(第七批)**:syscall.Access(W_OK) 纯探测,零落盘。
+15. ~~P2 mcp 审计写失败仅 stderr~~ **已修(第七批)**:Result 追加 WARNING(schema 拒绝零痕迹=D-2,按审计处置文档化保留:审计流语义=工具调用层)。
 16. P3 冗余提取(哈希 7→2、runSQL 收编、sweep 策略统一、porcelain 计数收编、CLI 解析器 7→1、JSON 输出块 28→助手、unquote 去重、LoadTable 合并)。
 17. P3 删除候选执行(update.WriteJSON、gen.NewStagingID/NewStagingDir、pathsec.SafeJoin;条件项 gen.SweepOrphanLinkTemp、uplock.RemoveStale)。
 18. P3 帮助文本补全(8 子命令+5 参数)、STATE.md rc=3 清单补全、mcp toolList 拆分、双重 REJECT 前缀。

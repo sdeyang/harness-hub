@@ -381,6 +381,11 @@ func (s *Server) onToolsCall(params json.RawMessage) (any, *rpcError) {
 	if tool.Audited {
 		if aerr := s.writeAudit(tool.Name, p.Arguments, res); aerr != nil {
 			fmt.Fprintf(os.Stderr, "hub mcp serve: audit write failed: %v\n", aerr)
+			// Keep the non-blocking design (an audit gap must not roll back
+			// a successful data write), but make the gap VISIBLE to the
+			// client: the initialize instructions promise "Every write call
+			// is audited" (audit 05 D-1).
+			res.Text += fmt.Sprintf("\nWARNING: audit write failed: %v", aerr)
 		}
 	}
 	return map[string]any{

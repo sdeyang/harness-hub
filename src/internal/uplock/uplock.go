@@ -147,14 +147,41 @@ func Probe(sysRoot string) Status {
 
 // RemoveStale deletes a stale lock file (holder dead, flock free). It refuses
 // to remove a lock that is currently held. Returns true when removed.
+// afterProbeHook is a test seam fired between the staleness probe and the
+// removal (audit 06 M6 race injection). Nil in production.
+var afterProbeHook func(path string)
+
+// RemoveStale removes the lock file only when it is provably nobody's:
+// an exclusive non-blocking flock on the OPEN fd must succeed, and the file
+// at the path must still be the SAME inode we probed when we remove
+// (probe→remove raced a fresh lock at the same path used to be deleted out
+// from under its holder — double holders, audit 06 M6).
 func RemoveStale(sysRoot string) (bool, error) {
 	path := Path(sysRoot)
-	st := Probe(sysRoot)
-	if !st.Exists {
-		return false, nil
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	if st.Held {
+	defer f.Close()
+	if ferr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); ferr != nil {
 		return false, fmt.Errorf("lock is held by a live process; refusing to remove")
+	}
+	if afterProbeHook != nil {
+		afterProbeHook(path)
+	}
+	lst, lerr := os.Lstat(path)
+	if lerr != nil {
+		return false, lerr
+	}
+	fs, serr := f.Stat()
+	if serr != nil {
+		return false, serr
+	}
+	if !os.SameFile(fs, lst) {
+		return false, fmt.Errorf("lock file was replaced after the probe; refusing to remove the new inode")
 	}
 	if err := os.Remove(path); err != nil {
 		return false, err

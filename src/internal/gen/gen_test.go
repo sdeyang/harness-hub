@@ -116,6 +116,10 @@ func TestInterruptedActivationLeavesSweepableTemp(t *testing.T) {
 	// Simulate a crash between symlink and rename by creating the temp
 	// link manually, then verify sweep cleans it and current is untouched.
 	l := newLayout(t)
+	// Activate now validates the target exists (audit 06 M4).
+	if err := os.MkdirAll(filepath.Join(l.Releases, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.Activate(filepath.Join(l.Releases, "x")); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +146,10 @@ func TestInterruptedActivationLeavesSweepableTemp(t *testing.T) {
 
 func TestDeactivate(t *testing.T) {
 	l := newLayout(t)
+	// Activate now validates the target exists (audit 06 M4).
+	if err := os.MkdirAll(filepath.Join(l.Releases, "z"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.Activate(filepath.Join(l.Releases, "z")); err != nil {
 		t.Fatal(err)
 	}

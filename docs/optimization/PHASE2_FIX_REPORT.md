@@ -219,3 +219,42 @@ RED 证据(修复前实测):`--fix deleted user data at .../hub/var/backup/rollb
 doctor/batch6: staging/sessions 不可读不假 pass、shared 不可读无危险指令(逐条目断言)、sweep 根内不可读子目录不假 pass。gc/batch6: `.tmp-*.lock` 存活+普通孤儿照删、不可读目录 → Collect 报错。export/batch6: 重跑 manifest 无自指行(rows==sums-1)、PATH 缺失 → TestsUnavailable+INVOCATION_FAILED、工件目录冲突 → Build 报错、src 缺失 → Build 报错。session/batch6: 8 并发 Import 全键全事件、全零 sha manifest → 跳过不索引、不可读目录 → note 可见。
 
 RED 证据(修复前实测):`staging-integrity pass "no staging directory yet"`(000 目录);`lock-suffixed temp was deleted while the report advertises locks preserved`;`shard with lying manifest was copied`;`shard_index_keys=1 want 8`;`--fix deleted…`系列见第五批。
+
+---
+
+# 第二阶段第七批:C 组收尾 P1(Rollback)+ P2 批量(2026-12-18)
+
+## 修复明细
+
+### 1. update Rollback 四缺陷(审计 01 H-1..H-4,P1)
+
+- 文件: `internal/update/transaction.go`
+- 缺陷(RED 实证): H-1 `--to` 参数被完全忽略(实测:传 gen-one 实际切到 history 前代 gen-two);H-2 current 存在但无可回退目标时跳过切换仍 `Success=true`、Detail 谎称「rollback complete: user data preserved, smoke test passed」;H-3 symlink/rename 失败 `return result, nil`——零值字段谎断 UserDataPreserved=false/SmokeTestPassed=false 且不留历史;H-4 smoke 环境硬编码 `HOME=/home/user`(异机激活门失真、测试不可注入)。
+- 修复: 目标解析 `--to` 优先(必须为 history 中 ACTIVATED 的代,否则拒绝并把 current 原样保留);默认前代;拒绝面全部显式 Detail + FAILED 历史(目标从未激活/无前代/目标即当前/目标目录缺失);切换失败返回错误(指针未动的事实由 Detail 与历史陈述,rc=1);目标目录先 `releases/<gen>` 后 `staging/<gen>` 兜底(修正审计记载的 staging/releases 漂移);`smokeEnv()` 从运行用户取 HOME。CLI rc 契约不变(Success=false→1 原有映射)。
+- 兼容性: `RollbackResult` 字段零变化;历史条目格式零变化(新增 FAILED 拒绝记录是纯增量陈述)。
+
+### 2. atomicio/gc 清扫 mtime 门槛(审计 06 M1)
+
+- `atomicio.SweepMinAge = time.Hour`(包变量,测试置 0 复现即时清扫):`Sweep` 与 `gc.sweepTmp` 删除集同门——年龄不足的 `.tmp-*` 本轮不删(并发 Write 在途的 temp 不再被扫走),下次清扫回收。既有 gc/doctor/atomicio 清扫测试经该 seam 显式表达「即时清扫」意图(断言零削弱)。
+
+### 3. gen 激活与 current 切换(审计 06 M4/M5)
+
+- `gen.AtomicSwitch` 导出为**单一原子切换实现**(唯一随机 temp 名 + rename + 父目录 fsync);`Layout.Activate` 校验 target 存在(指向缺失代=把故障播给每个消费者)后调用之;`update.atomicSwitch` 收编委托(消灭双实现:固定名 `.apply.tmp` 并发相撞、`.rollback.tmp` 残留族)。行为面:原子性/崩溃语义不变,新增 fsync 持久性与 target 校验;gen 测试 fixture 相应补建目标目录。
+
+### 4. uplock.RemoveStale TOCTOU(审计 06 M6)
+
+- 重写:打开锁 fd → `flock LOCK_EX|LOCK_NB`(活锁即拒,文案不变)→ **inode 复验**(`os.SameFile(fd.Stat, Lstat(path))`,探针后被替换的新锁拒绝删除)→ 才 `Remove`。测试 seam `afterProbeHook` 注入竞态,RED 实证旧码把新持有者的锁删掉(双持有窗口)。
+
+### 5. doctor p6 只读承诺兑现(审计 03 D5)
+
+- `backup-availability` 的写探针(`.p6-write-test` 落进回滚证据目录,经 status/hub_doctor 放大、并发相撞、污染 gc backup 统计)改为 `syscall.Access(dir, W_OK)` 纯探测,零落盘副作用;检查项名/条数/文案语义不变。
+
+### 6. mcp 审计失败可见化(审计 05 D-1)
+
+- 审计写失败保留非阻塞设计(不回滚已成功的数据写),同时在工具 Result 文本追加 `WARNING: audit write failed: …`——「Every write call is audited」的承诺不再被静默违背。D-2(schema 层 -32602 拒绝零审计痕迹)按审计处置**文档化保留**:审计流语义=工具调用层,纳入 -32602 会改变流语义;此处记录该决策。
+
+## 第七批新增测试(11 个)
+
+update/batch7: --to 生效/未知 --to 拒绝且 current 不动/无前代显式失败(Detail 指名原因)/目标目录缺失显式失败/symlink 失败返回错误/smokeEnv 取真实 HOME。atomicio/batch7: 门槛内 temp 存活、门槛外删除。gc/batch7: gc 清扫同门槛。gen/batch7: Activate 拒绝缺失 target 且不落 current/AtomicSwitch 单实现行为(切换+无残留)。uplock/batch7: 探针后被替换的 inode 拒绝删除(竞态注入)。doctor/batch7: 只读探针(detail 不再点名探针文件、目录零残留)。mcp/batch7: 审计目录不可写 → 写成功但 Result 带 WARNING。
+
+RED 证据(修复前实测):`--to gen-one ignored, current now points at …/staging/gen-two`;`Detail … rollback incomplete: check user data and smoke test`(真因被隐去);`symlink creation failed … yet the call returned nil`;`smoke test env pins HOME="HOME=/home/user"`;`lock file … deleted out from under its holder`;`the read-only doctor writes ".p6-write-test" into the rollback-evidence dir`;`audit gap is invisible to the client`。

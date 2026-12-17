@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"hub/internal/atomicio"
 	"hub/internal/cas"
 	"hub/internal/gen"
 	"hub/internal/root"
@@ -226,6 +227,8 @@ func sweepTmp(dir string, doSweep bool) (TmpReport, error) {
 		// Delete set must match the count phase exactly: isLock files are
 		// advertised as preserved, so they are NEVER removed — the old
 		// atomicio.Sweep call deleted ".tmp-*.lock" names (audit 03).
+		// The age threshold (atomicio.SweepMinAge) protects temps whose
+		// write is in flight (audit 06 M1).
 		for _, e := range ents {
 			if e.IsDir() || !isOrphan(e.Name()) || isLock(e.Name()) {
 				continue
@@ -235,6 +238,9 @@ func sweepTmp(dir string, doSweep bool) (TmpReport, error) {
 			if ierr != nil {
 				sweepErrs = append(sweepErrs, fmt.Sprintf("%s: %v", full, ierr))
 				continue
+			}
+			if time.Since(fi.ModTime()) < atomicio.SweepMinAge {
+				continue // a write may be in flight
 			}
 			if rerr := os.Remove(full); rerr != nil && !os.IsNotExist(rerr) {
 				sweepErrs = append(sweepErrs, fmt.Sprintf("remove %s: %v", full, rerr))

@@ -193,6 +193,12 @@ func fileSHA(path string) ([32]byte, error) {
 }
 
 // Sweep removes orphan .tmp-* files in dir and returns how many were deleted.
+// SweepMinAge is the minimum age a .tmp-* file must reach before Sweep
+// deletes it (audit 06 M1: with no threshold, a temp belonging to a
+// CONCURRENT Write was removed mid-flight, hard-failing that write).
+// Tests lower this to 0 to exercise immediate sweeps.
+var SweepMinAge = time.Hour
+
 func Sweep(dir string) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -201,6 +207,9 @@ func Sweep(dir string) (int, error) {
 	n := 0
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), ".tmp-") {
+			if fi, ierr := e.Info(); ierr == nil && time.Since(fi.ModTime()) < SweepMinAge {
+				continue // a write may be in flight
+			}
 			if err := os.Remove(filepath.Join(dir, e.Name())); err == nil {
 				n++
 			}

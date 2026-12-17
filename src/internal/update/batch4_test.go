@@ -137,6 +137,14 @@ func TestStageHistoryFailureWarnsInNotes(t *testing.T) {
 func TestRollbackHistoryFailureWarnsInDetail(t *testing.T) {
 	r, _ := fixtureRoot(t)
 	seedPreviousGeneration(t, r, "old-gen")
+	// Rollback resolves the target from history (audit 01 H-2): the seeded
+	// generation must appear as ACTIVATED for a previous to exist.
+	if err := AppendHistory(r, HistoryEntry{
+		TimestampUTC: "2026-12-01T00:00:00Z", Operation: "apply",
+		ComponentID: "test-component", Generation: "old-gen", Result: "ACTIVATED",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	writeApproval(t, r, "test-component")
 	if _, err := Apply(r, "test-component", ApplyOptions{
 		SmokeFn: func(*root.Roots) bool { return true },
