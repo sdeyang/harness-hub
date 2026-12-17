@@ -19,25 +19,6 @@ func Within(child, parent string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-// SafeJoin joins rel under domainRoot, rejecting absolute rel and '..' escapes.
-func SafeJoin(domainRoot, rel string) (string, error) {
-	if rel == "" {
-		return "", fmt.Errorf("empty relative path")
-	}
-	if filepath.IsAbs(rel) {
-		return "", fmt.Errorf("absolute path not allowed: %s", rel)
-	}
-	cleaned := filepath.Clean(rel)
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", fmt.Errorf("path escapes domain via '..': %s", rel)
-	}
-	p := filepath.Clean(filepath.Join(domainRoot, cleaned))
-	if !Within(p, domainRoot) {
-		return "", fmt.Errorf("path escapes domain: %s", rel)
-	}
-	return p, nil
-}
-
 // ResolveNearest resolves symlinks on the deepest existing ancestor of p and
 // returns that resolved ancestor plus the not-yet-existing remainder.
 func ResolveNearest(p string) (ancestor string, remainder string, err error) {

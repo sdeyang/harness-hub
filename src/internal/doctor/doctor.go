@@ -29,8 +29,9 @@ type Check struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
-func existsDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
-func existsAny(p string) bool { _, err := os.Lstat(p); return err == nil }
+// existsDir/existsAny delegate to root (audit 07 B7: single definition).
+func existsDir(p string) bool { return root.ExistsDir(p) }
+func existsAny(p string) bool { return root.ExistsAny(p) }
 
 // dirProbe distinguishes the three states required by audit 03 D2:
 // present, absent (ErrNotExist), and unreadable (permission/IO error).

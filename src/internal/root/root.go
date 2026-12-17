@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"hub/internal/tomlmini"
 )
@@ -152,3 +153,15 @@ func (r *Roots) ProjectVar(name string) (string, error) {
 	}
 	return filepath.Join(p, "var"), nil
 }
+
+// ExistsDir reports whether p is an existing directory (audit 07 B7: this
+// predicate existed byte-identically in project/doctor/hubinit).
+func ExistsDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
+
+// ExistsAny reports whether p exists at all, including symlinks (dangling
+// links count: Lstat succeeds).
+func ExistsAny(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// UTCStamp is the canonical compact UTC timestamp used in generation,
+// archive and backup directory names.
+func UTCStamp() string { return time.Now().UTC().Format("20060102T150405Z") }

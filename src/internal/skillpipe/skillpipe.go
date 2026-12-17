@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hub/internal/hashx"
 	"io"
 	"os"
 	"path/filepath"
@@ -664,13 +665,10 @@ func writeAdopt(r *root.Roots, skillsDir string, recs map[string]adoptRecord) er
 }
 
 // sha256File returns the hex sha256 of a file's content.
+// sha256File hashes a file with the shared streaming hasher.
 func sha256File(p string) (string, error) {
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:]), nil
+	sha, _, err := hashx.File(p)
+	return sha, err
 }
 
 // scopeSkillsDir resolves a scope string to its skills directory.

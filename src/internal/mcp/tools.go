@@ -200,9 +200,15 @@ func capture(f func(*bytes.Buffer) int) (string, int) {
 
 // toolList returns the 22 tools of the v1 surface: 15 read + 7 write.
 func toolList() []Tool {
-	sharedKindEnum := SharedKindList()
+	// Registry order is contractual (tools/list); concatenation keeps it.
+	return append(append(toolsCore(), toolsData()...), toolsOps()...)
+}
+
+// toolsCore is one block of the tool registry (audit 07: toolList was a 22-tool
+// single function; split by domain for readability, order and content identical
+// so tools/list output stays byte-identical).
+func toolsCore() []Tool {
 	return []Tool{
-		// ---------------- read surface (15) ----------------
 		{
 			Name:        "hub_knowledge_search",
 			Description: "Offline FTS5 phrase search over indexed domains: shared/knowledge (domain=knowledge) and hub/docs (domain=docs). Returns path + domain + snippet hits. Audited (F4): every call appends a metadata-only audit row; the query is stored as args_sha256, never plaintext.",
@@ -333,6 +339,14 @@ func toolList() []Tool {
 				return res
 			},
 		},
+	}
+}
+
+// toolsData is one block of the tool registry (audit 07: toolList was a 22-tool
+// single function; split by domain for readability, order and content identical
+// so tools/list output stays byte-identical).
+func toolsData() []Tool {
+	return []Tool{
 		{
 			Name:        "hub_doctor",
 			Description: "Run the health checks and return the --json report. rc=1 with WARN entries is the designed post-activation steady state.",
@@ -434,6 +448,15 @@ func toolList() []Tool {
 				return okJSON(snap)
 			},
 		},
+	}
+}
+
+// toolsOps is one block of the tool registry (audit 07: toolList was a 22-tool
+// single function; split by domain for readability, order and content identical
+// so tools/list output stays byte-identical).
+func toolsOps() []Tool {
+	sharedKindEnum := SharedKindList()
+	return []Tool{
 		{
 			Name:        "hub_cas_get",
 			Description: "Fetch a CAS blob by sha256 or ref name. A valid ref whose blob has not arrived is SYNC_PENDING (never fabricated). Audited (F4): metadata only (sha256/size), never the blob content.",
@@ -469,8 +492,6 @@ func toolList() []Tool {
 				return res
 			},
 		},
-
-		// ---------------- write surface (7) ----------------
 		{
 			Name: "hub_shared_write",
 			Description: "Atomically write one file inside the shared domain through the same policy path as `hub write`. " +

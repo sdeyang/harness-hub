@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hub/internal/hashx"
 	"io"
 	"os"
 	"path/filepath"
@@ -88,10 +89,8 @@ func refPath(r *root.Roots, name string) string {
 }
 
 // HashBytes returns the hex sha256 of b.
-func HashBytes(b []byte) string {
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
+// HashBytes returns the hex sha256 of b (shared helper).
+func HashBytes(b []byte) string { return hashx.Hex(b) }
 
 // Put stores content under its own hash. When expectSHA is supplied the
 // content is rejected unless it hashes to exactly that value: a blob is never

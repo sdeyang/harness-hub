@@ -15,8 +15,7 @@ import (
 
 func cmdMCP(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub mcp (subcommands implemented so far: serve)")
-		return 3
+		return bareFamilyNI("mcp", "serve")
 	}
 	switch args[0] {
 	case "serve":

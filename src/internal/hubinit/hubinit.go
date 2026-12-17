@@ -44,8 +44,9 @@ Never store machine-specific absolute paths, usernames or credentials
 in this repository.
 `
 
-func existsDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
-func existsAny(p string) bool { _, err := os.Lstat(p); return err == nil }
+// existsDir/existsAny delegate to root (audit 07 B7: single definition).
+func existsDir(p string) bool { return root.ExistsDir(p) }
+func existsAny(p string) bool { return root.ExistsAny(p) }
 
 type reporter struct {
 	out     io.Writer

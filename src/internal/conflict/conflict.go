@@ -14,11 +14,9 @@
 package conflict
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
+	"hub/internal/hashx"
 	"os"
 	"path/filepath"
 	"sort"
@@ -90,19 +88,8 @@ func BaseDir(r *root.Roots) string {
 	return filepath.Join(r.Shared, "artifacts", "sync-base")
 }
 
-func hashFile(p string) (string, int64, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return "", 0, err
-	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
-}
+// hashFile is the package spelling of the shared streaming hasher.
+func hashFile(p string) (string, int64, error) { return hashx.File(p) }
 
 // resolveDoc turns a user path into a HUB_ROOT-relative path.
 func resolveDoc(r *root.Roots, arg string) (string, string, error) {
@@ -340,7 +327,7 @@ func Backup(r *root.Roots) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	ts := time.Now().UTC().Format("20060102T150405Z")
+	ts := root.UTCStamp()
 	dir := filepath.Join(r.Sys, "var", "backup", "sync-conflicts-"+ts)
 	n := 0
 	for _, f := range files {

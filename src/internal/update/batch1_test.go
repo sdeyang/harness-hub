@@ -107,7 +107,10 @@ func TestAppendHistoryWriteFailureKeepsOriginalIntact(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCompareSemverValidBehaviorPreserved(t *testing.T) {
-	cases := []struct{ a, b string; want int }{
+	cases := []struct {
+		a, b string
+		want int
+	}{
 		{"0.9.2", "0.10.0", -1},
 		{"0.10.0", "0.9.2", 1},
 		{"v1.2.3", "1.2.3", 0},

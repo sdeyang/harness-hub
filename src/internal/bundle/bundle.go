@@ -11,13 +11,11 @@
 package bundle
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
+	"hub/internal/gitcmd"
+	"hub/internal/hashx"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -68,27 +66,13 @@ func Dir(r *root.Roots) string {
 }
 
 func fileSHA(p string) (string, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	sha, _, err := hashx.File(p)
+	return sha, err
 }
 
+// git delegates to the shared wrapper (audit 07 B6).
 func git(repo string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	b, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(string(b)), nil
+	return gitcmd.Run(repo, args...)
 }
 
 // ResolveRepo maps a repo argument (hub | shared | projects/<n>/repo | path)
@@ -128,7 +112,7 @@ func Create(r *root.Roots, repoArg string) (*Manifest, error) {
 		return nil, err
 	}
 	flat := strings.ReplaceAll(name, "/", "-")
-	ts := time.Now().UTC().Format("20060102T150405Z")
+	ts := root.UTCStamp()
 	base := fmt.Sprintf("%s-%s-%s", flat, head[:10], ts)
 	bpath := filepath.Join(Dir(r), base+".bundle")
 	if _, err := git(repo, "bundle", "create", bpath, branch); err != nil {

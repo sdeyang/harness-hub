@@ -5,12 +5,12 @@ package project
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hub/internal/gitcmd"
 	"io"
 	"io/fs"
 	"os"
@@ -30,8 +30,9 @@ import (
 
 const repoGitignore = ".hub/\n*.lock\n"
 
-func existsDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
-func existsAny(p string) bool { _, err := os.Lstat(p); return err == nil }
+// existsDir/existsAny delegate to root (audit 07 B7: single definition).
+func existsDir(p string) bool { return root.ExistsDir(p) }
+func existsAny(p string) bool { return root.ExistsAny(p) }
 
 func agentsMd(name string) string {
 	return "# AGENTS.md — " + name + "\n\n" +
@@ -151,14 +152,9 @@ func statusOf(r *root.Roots, name string) (*Info, error) {
 	return info, nil
 }
 
+// gitOut delegates to the shared wrapper (audit 07 B6).
 func gitOut(repo string, args ...string) (string, error) {
-	full := append([]string{"-C", repo}, args...)
-	cmd := exec.Command("git", full...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	return strings.TrimSpace(stdout.String()), err
+	return gitcmd.Run(repo, args...)
 }
 
 // List returns all projects under the projects root.
@@ -418,7 +414,7 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 	if err := os.MkdirAll(archDir, 0o700); err != nil {
 		return nil, err
 	}
-	ts := time.Now().UTC().Format("20060102T150405Z")
+	ts := root.UTCStamp()
 	archive := filepath.Join(archDir, name+"-"+ts+".tar.gz")
 
 	f, err := os.Create(archive)
@@ -427,16 +423,20 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 	}
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
+	// failArchive collapses the four identical cleanup blocks (audit 07 B3).
+	failArchive := func(e error) error {
+		tw.Close()
+		gz.Close()
+		f.Close()
+		os.Remove(archive)
+		return e
+	}
 	var total int64
 	for _, rel := range rels {
 		abs := filepath.Join(pr, rel)
 		fi, err := os.Stat(abs)
 		if err != nil {
-			tw.Close()
-			gz.Close()
-			f.Close()
-			os.Remove(archive)
-			return nil, err
+			return nil, failArchive(err)
 		}
 		hdr := &tar.Header{
 			Name:    rel,
@@ -446,26 +446,14 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 			Format:  tar.FormatGNU,
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
-			tw.Close()
-			gz.Close()
-			f.Close()
-			os.Remove(archive)
-			return nil, err
+			return nil, failArchive(err)
 		}
 		data, err := os.ReadFile(abs)
 		if err != nil {
-			tw.Close()
-			gz.Close()
-			f.Close()
-			os.Remove(archive)
-			return nil, err
+			return nil, failArchive(err)
 		}
 		if _, err := tw.Write(data); err != nil {
-			tw.Close()
-			gz.Close()
-			f.Close()
-			os.Remove(archive)
-			return nil, err
+			return nil, failArchive(err)
 		}
 		total += fi.Size()
 	}

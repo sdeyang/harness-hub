@@ -7,9 +7,9 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"hub/internal/gitcmd"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -65,12 +65,14 @@ func OverlayDir(r *root.Roots, id, commit string) string {
 }
 
 // gitHead returns the HEAD sha of a git repo, or "" when absent/broken.
+// gitHead delegates to the shared wrapper; a failing rev-parse means "no
+// head" and is reported as the empty string (callers treat "" as absent).
 func gitHead(repo string) string {
-	out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	out, err := gitcmd.Run(repo, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
 // stagingGeneration finds the staging generation directory whose lock file
@@ -193,10 +195,9 @@ func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
 }
-func dirExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
+
+// dirExists delegates to root (audit 07 B7).
+func dirExists(p string) bool { return root.ExistsDir(p) }
 
 // superpowersSteps renders the Hermes plugin activation sequence.
 func superpowersSteps(r *root.Roots, c manifest.Component, overlay string) []Step {

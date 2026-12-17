@@ -7,11 +7,10 @@ package machine
 import (
 	"encoding/json"
 	"fmt"
+	"hub/internal/gitcmd"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"hub/internal/config"
 	"hub/internal/gen"
@@ -56,13 +55,9 @@ type Status struct {
 	Generation           Generation `json:"generation"`
 }
 
+// gitOut delegates to the shared wrapper (audit 07 B6).
 func gitOut(repo string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-	b, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), repo, err)
-	}
-	return strings.TrimSpace(string(b)), nil
+	return gitcmd.Run(repo, args...)
 }
 
 func countDirs(dir string) int {

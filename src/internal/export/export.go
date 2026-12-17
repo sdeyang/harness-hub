@@ -13,10 +13,9 @@ package export
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hub/internal/hashx"
 	"io"
 	"os"
 	"os/exec"
@@ -665,22 +664,9 @@ func spotCheck(pkg string, entries []tarEntry) ([]SpotCheck, error) {
 	return out, nil
 }
 
-func hexSHA(b []byte) string {
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
+func hexSHA(b []byte) string { return hashx.Hex(b) }
 
-func fileSHA(p string) (string, int64, error) {
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return "", 0, err
-	}
-	fi, err := os.Stat(p)
-	if err != nil {
-		return "", 0, err
-	}
-	return hexSHA(b), fi.Size(), nil
-}
+func fileSHA(p string) (string, int64, error) { return hashx.File(p) }
 
 func walkFiles(pkg string) ([]string, error) {
 	var rels []string

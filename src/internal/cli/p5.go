@@ -5,7 +5,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,16 +23,9 @@ import (
 
 const exitPending = 4
 
-func encodeJSON(v any) {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	enc.Encode(v)
-}
-
 func cmdMachine(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub machine (subcommands implemented so far: status)")
-		return 3
+		return bareFamilyNI("machine", "status")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -57,15 +49,13 @@ func cmdMachine(rootFlag string, args []string) int {
 		}
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: machine %s\n", args[0])
-		return 3
+		return subNotImplemented("machine", args[0])
 	}
 }
 
 func cmdSession(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub session (subcommands implemented so far: append, seal, list, inbox, import)")
-		return 3
+		return bareFamilyNI("session", "append", "seal", "list", "inbox", "import")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -193,15 +183,13 @@ func cmdSession(rootFlag string, args []string) int {
 		}
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: session %s\n", args[0])
-		return 3
+		return subNotImplemented("session", args[0])
 	}
 }
 
 func cmdCAS(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub cas (subcommands implemented so far: put, get, verify, status, gc)")
-		return 3
+		return bareFamilyNI("cas", "put", "get", "verify", "status", "gc")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -250,14 +238,18 @@ func cmdCAS(rootFlag string, args []string) int {
 			return 1
 		}
 		if *out == "" {
-			os.Stdout.Write(blob)
+			// Audit 04 D9 (user-approved): surface write failures (EPIPE
+			// and friends) instead of discarding the error; success paths
+			// are unchanged.
+			if _, werr := os.Stdout.Write(blob); werr != nil {
+				errExit(werr)
+				return 1
+			}
 			fmt.Fprintf(os.Stderr, "OK sha256=%s size=%d (verified against name)\n", resolved, len(blob))
 			return 0
 		}
-		target := *out
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(r.Root, filepath.Clean(target))
-		}
+		// joinTarget is the package-wide relative→absolute resolver (audit 04 C10).
+		target := joinTarget(r, *out)
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			errExit(err)
 			return 1
@@ -363,15 +355,13 @@ func cmdCAS(rootFlag string, args []string) int {
 		fmt.Println("policy:", rep.Policy)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: cas %s\n", args[0])
-		return 3
+		return subNotImplemented("cas", args[0])
 	}
 }
 
 func cmdBundle(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub bundle (subcommands implemented so far: create, verify, import, list)")
-		return 3
+		return bareFamilyNI("bundle", "create", "verify", "import", "list")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -485,15 +475,13 @@ func cmdBundle(rootFlag string, args []string) int {
 		fmt.Printf("bundles=%d\n", len(names))
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: bundle %s\n", args[0])
-		return 3
+		return subNotImplemented("bundle", args[0])
 	}
 }
 
 func cmdConflict(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub conflict (subcommands implemented so far: record, scan, find, backup)")
-		return 3
+		return bareFamilyNI("conflict", "record", "scan", "find", "backup")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -589,15 +577,13 @@ func cmdConflict(rootFlag string, args []string) int {
 		fmt.Printf("BACKED_UP %d file(s) -> %s (originals kept in place)\n", n, dir)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: conflict %s\n", args[0])
-		return 3
+		return subNotImplemented("conflict", args[0])
 	}
 }
 
 func cmdSync(rootFlag string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub sync (subcommands implemented so far: boundaries, template)")
-		return 3
+		return bareFamilyNI("sync", "boundaries", "template")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -639,10 +625,8 @@ func cmdSync(rootFlag string, args []string) int {
 			fmt.Fprintf(os.Stderr, "REJECT: the Hub never creates or overwrites %s (Syncthing changes require explicit user approval)\n", base)
 			return 1
 		}
-		target := *out
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(r.Root, filepath.Clean(target))
-		}
+		// joinTarget is the package-wide relative→absolute resolver (audit 04 C10).
+		target := joinTarget(r, *out)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			errExit(err)
 			return 1
@@ -680,17 +664,9 @@ func cmdSync(rootFlag string, args []string) int {
 		fmt.Printf("WROTE %s (suggestion only; review before using as .stignore)\n", target)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: sync %s\n", args[0])
-		return 3
+		return subNotImplemented("sync", args[0])
 	}
 }
 
-func short(s string) string {
-	if len(s) > 12 {
-		return s[:12]
-	}
-	if s == "" {
-		return "-"
-	}
-	return s
-}
+// short delegates to trunc (audit 04 C11; 12-char window preserved).
+func short(s string) string { return trunc(s, 12) }

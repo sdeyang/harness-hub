@@ -46,7 +46,7 @@ func GenerationID(componentID, commit string) string {
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	ts := time.Now().UTC().Format("20060102T150405Z")
+	ts := root.UTCStamp()
 	return fmt.Sprintf("%s-%s-%s", componentID, ts, short)
 }
 
@@ -518,7 +518,7 @@ func preflight(r *root.Roots) []string {
 // in pointer-state.json as a diagnostic note instead of failing the backup.
 func backupState(r *root.Roots, id string) (string, error) {
 	dir := filepath.Join(r.Sys, "var", "backup",
-		fmt.Sprintf("apply-%s-%s", id, time.Now().UTC().Format("20060102T150405Z")))
+		fmt.Sprintf("apply-%s-%s", id, root.UTCStamp()))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -1245,11 +1245,4 @@ func gitHead(dir string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
-}
-
-// WriteJSON writes a value as indented JSON to a writer.
-func WriteJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }

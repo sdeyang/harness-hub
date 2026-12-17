@@ -258,3 +258,53 @@ RED 证据(修复前实测):`staging-integrity pass "no staging directory yet"`(
 update/batch7: --to 生效/未知 --to 拒绝且 current 不动/无前代显式失败(Detail 指名原因)/目标目录缺失显式失败/symlink 失败返回错误/smokeEnv 取真实 HOME。atomicio/batch7: 门槛内 temp 存活、门槛外删除。gc/batch7: gc 清扫同门槛。gen/batch7: Activate 拒绝缺失 target 且不落 current/AtomicSwitch 单实现行为(切换+无残留)。uplock/batch7: 探针后被替换的 inode 拒绝删除(竞态注入)。doctor/batch7: 只读探针(detail 不再点名探针文件、目录零残留)。mcp/batch7: 审计目录不可写 → 写成功但 Result 带 WARNING。
 
 RED 证据(修复前实测):`--to gen-one ignored, current now points at …/staging/gen-two`;`Detail … rollback incomplete: check user data and smoke test`(真因被隐去);`symlink creation failed … yet the call returned nil`;`smoke test env pins HOME="HOME=/home/user"`;`lock file … deleted out from under its holder`;`the read-only doctor writes ".p6-write-test" into the rollback-evidence dir`;`audit gap is invisible to the client`。
+
+---
+
+# 第八批 — P3 冗余提取、删除候选、文档/测试缺口、已批准 C8/C9(2026-12-18,用户 blanket 授权)
+
+## 1. 删除候选(审计 07,先 grep 零调用者证明)
+
+- 删:`update.WriteJSON`(生产零调用)、`gen.NewStagingID`/`gen.NewStagingDir`(零调用)、`pathsec.SafeJoin`(+其自测,零调用)。
+- 判保留:`gen.SweepOrphanLinkTemp`(仅测试调用,但 PHASE-06-HANDOFF 文档化为 doctor 回收路径契约)、`uplock.RemoveStale`(测试+文档契约,第七批刚治理,承担实际职责)。
+
+## 2. 冗余提取(最小方案,审计 07 B1-B8 逐字执行)
+
+- 新增 `internal/hashx` 微包(仅 `Hex`/`File` 两函数,流式):`bundle.fileSHA`、`cas.HashBytes`、`skillpipe`、`kbvec`、`export`、`session`、`conflict` 哈希站点委托(审计 07 B1 的 7→2 收口)。
+- 新增 `internal/gitcmd` 微包(审计 07 B6):bundle/project/machine/upcache/integration 五份近同体 `git -C` exec 包装收编;带 env/stdin/长事务特殊需求的直 exec 站点有意保留。
+- `root` 新增 `ExistsDir`/`ExistsAny`/`UTCStamp()`:project/doctor/hubinit 三份逐字 existsDir/existsAny 删除改委托;6 处 `"20060102T150405Z"` 时间戳站点统一 `root.UTCStamp()`。
+- `project.Archive` 4 段重复清理块收编 `failArchive()` 闭包。
+- 现场核实免修:kbvec.runSQL 早已委托 kbindex.RunSQL(无 dbx 包);LoadTable 单实现;tar.gz 保留现状(delta 计算审计判"记录不提取")。
+- `manifest.unquote` 委托 `tomlmini.Unquote`(字节级同体去重)。
+- CLI:`flagscan`(值/布尔/位置/未知/悬空 flag 单遍扫描)+`parseLimit`+`validateDomain` 收编 4 套手写解析循环;`encodeJSON`/`encodeJSONE` 收编 26 处 JSON 输出块(cmdAudit/cmdExport 用 E 版保 encode 失败 rc=1 契约);`bareFamilyNI`/`subNotImplemented` 收编 24 处族内 NOT_IMPLEMENTED 站点(p6 update/self 与根级族文案逐字受 gate 约束,显式豁免);`humanWriter` 收编 5 处 json 抑制人读行;`trunc` 收编 short;`joinTarget` 收编 p5 两处相对→绝对路径;`runSkillImport` 合并 skills import 与 internal skill-import 双实现(诊断文案逐字保留)。
+
+## 3. C8(已批准):未知 flag 不再静默吞
+
+- `extractFlags` 返回 unknown 列表,调用点输出 `unknown flag "--x"` + usage + rc=1。RED 实证:`--dryrun` 曾让 15 步激活事务真跑;`--jsonx` 曾把 JSON 请求降级为人读输出 rc=0。
+
+## 4. mcp(审计 07/05)
+
+- `reject()` 前缀幂等:内层包(cas 等)已用 REJECT: 措辞时不再叠加 `REJECT: REJECT:`。
+- `toolList` 22 工具单函数拆 `toolsCore`/`toolsData`/`toolsOps`,拼接顺序与内容逐字不变(tools/list 字节一致,mcp 59 测试全绿)。
+
+## 5. 文档与帮助(审计 04 D4/D6/D7/D8/C15)
+
+- usage 补全:integration stage/apply/activate/deactivate、write --dry-run、internal 5 项(current-activate 明标 TEST HOOK 绕过审批仅 gate 用;current-deactivate 与产品命令 rc 语义差异幂等 0 vs 报 1)、cas/bundle/conflict 参数注记。
+- `internal current-activate`/`current-deactivate` 与 `integrationDeactivate` 三处双向交叉注释(勿删/勿"统一"rc)。
+- STATE.md rc=3 清单实测补全(裸 cas/bundle/sync/self/machine/conflict)+ D7 语义注记(根解析先于子命令校验)。
+
+## 6. 测试缺口补强(任务书第 19 项)
+
+- `TestRcBaseline`:39 个 CLI 入口 rc 表钉死(解析器重构前的兼容性回归网);`TestFlagEdgeRc`/`TestFlagscanBasics`/`TestParseLimitForms`。
+- `project.TestArchiveDeterministicBytes`:mtime 扰动两遍归档同 sha。
+- `integration.TestVerifyFourStates`:SKIP/MISSING/OK/FAIL-commit/MODIFIED/MANIFEST_INVALID 六面(真实 git origin + upcache.CloneAt)。
+- `mcp.TestServeStreamRoundTrip`(5 行管道→4 响应、22 工具)+ `mcp.TestConcurrentToolDispatch`(onToolsCall 8 并发,-race 审计 O_APPEND 零丢行)。
+- doctor --fix 路径现场核实已由第五批 TestFixSweepStaysInWhitelist 覆盖,不重复补。
+
+## 7. 验证
+
+- `go build ./... && go vet ./... && go test -count=1 ./...` 全绿(30 包);改动 13 包 `-race` 干净。
+- 真实根 `hub doctor` = rc=1,27 PASS + 2 WARN + 0 FAIL(基线保持)。
+- 真实根 `hub gc --json` 形状断言(103-f5-gate 14 条逐项)全过;`--version`/裸族 NOT_IMPLEMENTED 文案与 rc=3 逐字未动。
+
+RED 证据(修复前实测):`--dryrun` 激活事务真跑;`--jsonx` 降级 rc=0;cas 拒绝文案 `REJECT: REJECT: content mismatch`;Verify 六面零测试;Archive 确定性零测试;并发派发零测试。

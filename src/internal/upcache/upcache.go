@@ -6,8 +6,8 @@ package upcache
 
 import (
 	"fmt"
+	"hub/internal/gitcmd"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -23,15 +23,9 @@ func ComponentDir(sysRoot, id, commit string) string {
 	return filepath.Join(CacheRoot(sysRoot), id, commit)
 }
 
+// git delegates to the shared combined-output wrapper (audit 07 B6).
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	s := strings.TrimSpace(string(out))
-	if err != nil {
-		return s, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, s)
-	}
-	return s, nil
+	return gitcmd.RunCombined(dir, args...)
 }
 
 var repoSchemeRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://`)

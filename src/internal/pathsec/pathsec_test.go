@@ -25,22 +25,6 @@ func TestWithin(t *testing.T) {
 	}
 }
 
-func TestSafeJoin(t *testing.T) {
-	if _, err := SafeJoin("/dom", "../out"); err == nil {
-		t.Error("expected reject for ..")
-	}
-	if _, err := SafeJoin("/dom", "/abs"); err == nil {
-		t.Error("expected reject for absolute")
-	}
-	if _, err := SafeJoin("/dom", "a/../../out"); err == nil {
-		t.Error("expected reject for nested ..")
-	}
-	p, err := SafeJoin("/dom", "a/b/../c.txt")
-	if err != nil || p != "/dom/a/c.txt" {
-		t.Errorf("SafeJoin=%q,%v", p, err)
-	}
-}
-
 func TestCheckNoEscape(t *testing.T) {
 	dom := t.TempDir()
 	// plain new file inside domain: ok

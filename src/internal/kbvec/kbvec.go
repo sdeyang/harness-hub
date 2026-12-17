@@ -23,7 +23,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -59,17 +58,9 @@ CREATE INDEX IF NOT EXISTS kb_vec_path ON kb_vec(path);`
 }
 
 // runSQL executes SQL through the sqlite3 CLI (stdin), with extra CLI flags.
+// runSQL delegates to the shared stdin-form runner (audit 07 B4).
 func runSQL(db string, sql string, args ...string) (string, error) {
-	full := append([]string{db}, args...)
-	cmd := exec.Command("sqlite3", full...)
-	cmd.Stdin = strings.NewReader(sql)
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
-		return out.String(), fmt.Errorf("sqlite3 %v: %w: %s", args, err, strings.TrimSpace(errb.String()))
-	}
-	return out.String(), nil
+	return kbindex.RunSQL(db, sql, args...)
 }
 
 func sqlStr(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

@@ -18,11 +18,9 @@ package session
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
+	"hub/internal/hashx"
 	"os"
 	"path/filepath"
 	"sort"
@@ -100,22 +98,8 @@ func uuid() string {
 }
 
 // HashFile returns the sha256 and size of a file.
-func HashFile(p string) (string, int64, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", 0, err
-	}
-	st, err := f.Stat()
-	if err != nil {
-		return "", 0, err
-	}
-	return hex.EncodeToString(h.Sum(nil)), st.Size(), nil
-}
+// HashFile returns the sha256 and size of a file (shared streaming hasher).
+func HashFile(p string) (string, int64, error) { return hashx.File(p) }
 
 func countLines(p string) int {
 	f, err := os.Open(p)

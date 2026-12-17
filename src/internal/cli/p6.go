@@ -7,38 +7,44 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 
 	"hub/internal/update"
 )
 
 // extractFlags pulls known flags out of args, returning their values and the
 // remaining positional arguments. Handles --flag and --flag=value forms.
-func extractFlags(args []string) (jsonOut, offline, dryRun bool, to string, pos []string) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--json":
-			jsonOut = true
-		case a == "--offline":
-			offline = true
-		case a == "--dry-run":
-			dryRun = true
-		case a == "--to" && i+1 < len(args):
-			to = args[i+1]
-			i++
-		case strings.HasPrefix(a, "--to="):
-			to = strings.TrimPrefix(a, "--to=")
-		case strings.HasPrefix(a, "-"):
-			// unknown flag: ignore (positional extraction continues)
-		default:
-			pos = append(pos, a)
-		}
+func extractFlags(args []string) (jsonOut, offline, dryRun bool, to string, pos []string, unknown []string) {
+	// Audit 04 D1 (user-approved 2026-12-18): unknown dash-prefixed flags
+	// used to be SILENTLY DROPPED — a typo'd --dry-run made the 15-step
+	// activation transaction run for real, and `--jsonx` downgraded JSON
+	// requests to human output at rc=0. Unknown flags are now reported and
+	// the caller fails with rc=1.
+	vals, bools, pos, unknown, dangling := flagscan(args, map[string]bool{
+		"json": false, "offline": false, "dry-run": false, "to": true,
+	})
+	jsonOut = bools["json"]
+	offline = bools["offline"]
+	dryRun = bools["dry-run"]
+	if fv, ok := vals["to"]; ok {
+		to = fv.Val
+	}
+	for _, d := range dangling {
+		unknown = append(unknown, d+" (requires a value)")
 	}
 	return
+}
+
+// rejectUnknownFlags prints the unknown-flag line plus the command's usage
+// and is the single rc=1 gate for extractFlags consumers (audit 04 D1).
+func rejectUnknownFlags(unknown []string, usage string) (int, bool) {
+	if len(unknown) == 0 {
+		return 0, false
+	}
+	fmt.Fprintf(os.Stderr, "unknown flag %q\n", unknown[0])
+	fmt.Fprintln(os.Stderr, usage)
+	return 1, true
 }
 
 func cmdUpdate(rootFlag string, args []string) int {
@@ -86,7 +92,10 @@ func cmdSelf(rootFlag string, args []string) int {
 }
 
 func updateCheck(rootFlag string, args []string) int {
-	jsonOut, offline, _, _, _ := extractFlags(args)
+	jsonOut, offline, _, _, _, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update check [--json] [--offline]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -97,9 +106,7 @@ func updateCheck(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(report)
+		encodeJSON(report)
 	} else {
 		for _, cr := range report.Results {
 			line := fmt.Sprintf("%-20s %-18s pinned=%s", cr.ID, cr.Status, cr.Pinned)
@@ -117,7 +124,10 @@ func updateCheck(rootFlag string, args []string) int {
 }
 
 func updatePlan(rootFlag string, args []string) int {
-	jsonOut, offline, _, _, pos := extractFlags(args)
+	jsonOut, offline, _, _, pos, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update plan [--json] [--offline]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -132,9 +142,7 @@ func updatePlan(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(doc)
+		encodeJSON(doc)
 	} else {
 		fmt.Printf("Component:  %s\n", doc.ComponentID)
 		fmt.Printf("Current:    %s (commit %s)\n", doc.CurrentVersion, doc.CurrentCommit)
@@ -159,7 +167,10 @@ func updatePlan(rootFlag string, args []string) int {
 }
 
 func updateStage(rootFlag string, args []string) int {
-	jsonOut, _, _, _, pos := extractFlags(args)
+	jsonOut, _, _, _, pos, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update stage [<component>] [--json]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -174,9 +185,7 @@ func updateStage(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(result)
+		encodeJSON(result)
 	} else {
 		fmt.Printf("Generation: %s\n", result.Generation)
 		fmt.Printf("Staging:    %s\n", result.StagingDir)
@@ -197,7 +206,10 @@ func updateStage(rootFlag string, args []string) int {
 }
 
 func updateApply(rootFlag string, args []string) int {
-	jsonOut, _, dryRun, _, pos := extractFlags(args)
+	jsonOut, _, dryRun, _, pos, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update apply [<component>] [--dry-run] [--json]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -212,9 +224,7 @@ func updateApply(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(report)
+		encodeJSON(report)
 	} else {
 		fmt.Printf("Component: %s\n", report.ComponentID)
 		fmt.Printf("Mode:      %s\n", map[bool]string{true: "DRY-RUN", false: "EXECUTE"}[report.DryRun])
@@ -236,7 +246,10 @@ func updateApply(rootFlag string, args []string) int {
 }
 
 func updateStatus(rootFlag string, args []string) int {
-	jsonOut, _, _, _, _ := extractFlags(args)
+	jsonOut, _, _, _, _, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update status [--json]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -247,9 +260,7 @@ func updateStatus(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(report)
+		encodeJSON(report)
 	} else {
 		fmt.Printf("Current:    %v", report.CurrentPresent)
 		if report.CurrentTarget != "" {
@@ -273,7 +284,10 @@ func updateStatus(rootFlag string, args []string) int {
 }
 
 func updateHistory(rootFlag string, args []string) int {
-	jsonOut, _, _, _, _ := extractFlags(args)
+	jsonOut, _, _, _, _, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update history [--json]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -284,9 +298,7 @@ func updateHistory(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(entries)
+		encodeJSON(entries)
 	} else {
 		if len(entries) == 0 {
 			fmt.Println("No update history recorded.")
@@ -300,7 +312,10 @@ func updateHistory(rootFlag string, args []string) int {
 }
 
 func updateRollback(rootFlag string, args []string) int {
-	jsonOut, _, _, to, _ := extractFlags(args)
+	jsonOut, _, _, to, _, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub update rollback [--to <generation>] [--json]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -311,9 +326,7 @@ func updateRollback(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(result)
+		encodeJSON(result)
 	} else {
 		fmt.Printf("Success:  %v\n", result.Success)
 		fmt.Printf("Detail:   %s\n", result.Detail)
@@ -327,7 +340,10 @@ func updateRollback(rootFlag string, args []string) int {
 }
 
 func selfUpdate(rootFlag string, args []string) int {
-	jsonOut, offline, _, _, _ := extractFlags(args)
+	jsonOut, offline, _, _, _, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub self update [--json] [--offline]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -338,9 +354,7 @@ func selfUpdate(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(result)
+		encodeJSON(result)
 	} else {
 		fmt.Printf("Self-update check (all managed integrations):\n")
 		for _, cr := range result.Components {

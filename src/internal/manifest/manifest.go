@@ -11,6 +11,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"hub/internal/tomlmini"
 )
 
 // Component is one [[component]] record. Scalars live in Fields,
@@ -55,37 +57,8 @@ var (
 // release has no archive asset (git-pinned sources are verified by commit+tree).
 const NotApplicable = "not_applicable"
 
-func unquote(s string) (string, error) {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		inner := s[1 : len(s)-1]
-		var b strings.Builder
-		for i := 0; i < len(inner); i++ {
-			if inner[i] == '\\' && i+1 < len(inner) {
-				i++
-				switch inner[i] {
-				case 'n':
-					b.WriteByte('\n')
-				case 't':
-					b.WriteByte('\t')
-				case '"':
-					b.WriteByte('"')
-				case '\\':
-					b.WriteByte('\\')
-				default:
-					b.WriteByte('\\')
-					b.WriteByte(inner[i])
-				}
-				continue
-			}
-			b.WriteByte(inner[i])
-		}
-		return b.String(), nil
-	}
-	if strings.HasPrefix(s, `"`) {
-		return "", fmt.Errorf("unterminated string: %s", s)
-	}
-	return s, nil
-}
+// unquote delegates to tomlmini (audit 07: byte-identical decoder duplicated).
+func unquote(s string) (string, error) { return tomlmini.Unquote(s) }
 
 func parseInlineArray(s string) ([]string, error) {
 	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {

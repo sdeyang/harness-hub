@@ -54,7 +54,8 @@ func isBareKey(s string) bool {
 	return true
 }
 
-func unquote(s string) (string, error) {
+// Unquote decodes a TOML basic string literal (quotes + \n \t \" \\ escapes).
+func Unquote(s string) (string, error) {
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		inner := s[1 : len(s)-1]
 		var b strings.Builder
@@ -136,7 +137,7 @@ func Parse(r io.Reader) (*Table, error) {
 				val = strings.TrimSpace(val[:i])
 			}
 		}
-		v, err := unquote(val)
+		v, err := Unquote(val)
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %v", line, err)
 		}

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 // Layout returns the generation roots under the system domain.
@@ -43,25 +42,6 @@ func (l Layout) Ensure() error {
 		}
 	}
 	return nil
-}
-
-// NewStagingID builds a deterministic-ish staging generation id.
-func NewStagingID(name string) string {
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	return fmt.Sprintf("%s-%s-%s", time.Now().UTC().Format("20060102T150405Z"), name, hex.EncodeToString(b))
-}
-
-// NewStagingDir creates staging/<id> and returns its path.
-func (l Layout) NewStagingDir(id string) (string, error) {
-	if err := l.Ensure(); err != nil {
-		return "", err
-	}
-	d := filepath.Join(l.Staging, id)
-	if err := os.Mkdir(d, 0o700); err != nil {
-		return "", fmt.Errorf("mkdir staging: %w", err)
-	}
-	return d, nil
 }
 
 // randSuffix returns a hex suffix for temp link names.

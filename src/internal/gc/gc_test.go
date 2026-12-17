@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"hub/internal/atomicio"
 	"hub/internal/cas"
 	"hub/internal/hubinit"
-	"hub/internal/atomicio"
 	"hub/internal/root"
 )
 

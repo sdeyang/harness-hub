@@ -37,6 +37,126 @@ import (
 
 func errExit(err error) { fmt.Fprintf(os.Stderr, "ERROR: %v\n", err) }
 
+// flagVal carries a flag's value plus the raw token as it appeared, so
+// callers keep their exact existing error text for both space and = forms.
+type flagVal struct{ Val, Raw string }
+
+// flagscan is the single "flags may follow positional args" scanner
+// (audit 04 C1: four byte-similar inline loops and extractFlags; splitFlags
+// stays separate because it feeds flag.Parse, extractRoot is a dedicated
+// --root stripper). spec maps flag name (no dashes) to takes-value.
+// Returns: vals (value flags), bools, pos (bare positionals),
+// unknownDash (dash tokens nobody knows), dangling (value flag at the end
+// with no value). Callers choose the policy for unknownDash/dangling.
+func flagscan(args []string, spec map[string]bool) (vals map[string]flagVal, bools map[string]bool, pos, unknownDash, dangling []string) {
+	vals = map[string]flagVal{}
+	bools = map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			pos = append(pos, a)
+			continue
+		}
+		name := a[2:]
+		value := ""
+		hasEq := false
+		if j := strings.Index(name, "="); j >= 0 {
+			value, name, hasEq = name[j+1:], name[:j], true
+		}
+		takesValue, known := spec[name]
+		if !known {
+			unknownDash = append(unknownDash, a)
+			continue
+		}
+		if !takesValue {
+			bools[name] = true
+			continue
+		}
+		if !hasEq {
+			if i+1 >= len(args) {
+				dangling = append(dangling, "--"+name)
+				continue
+			}
+			i++
+			vals[name] = flagVal{Val: args[i], Raw: args[i]}
+			continue
+		}
+		vals[name] = flagVal{Val: value, Raw: a}
+	}
+	return
+}
+
+// parseLimit converts a scanned --limit value, keeping the historical
+// per-token error text (audit 04 C2: this block existed three times).
+func parseLimit(fv flagVal) (int, error) {
+	n, err := strconv.Atoi(fv.Val)
+	if err != nil {
+		return 0, fmt.Errorf("invalid --limit %q", fv.Raw)
+	}
+	return n, nil
+}
+
+// validateDomain checks the --domain whitelist (audit 04 C3: three copies).
+func validateDomain(s string) error {
+	switch s {
+	case kbindex.DomainAll, kbindex.DomainKnowledge, kbindex.DomainDocs:
+		return nil
+	}
+	return fmt.Errorf("invalid --domain %q (want knowledge|docs|all)", s)
+}
+
+// bareFamilyNI prints the bare-family NOT_IMPLEMENTED line (audit 04 C6:
+// twelve byte-identical copies). Text is preserved verbatim.
+func bareFamilyNI(family string, done ...string) int {
+	fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: hub %s (subcommands implemented so far: %s)\n", family, strings.Join(done, ", "))
+	return 3
+}
+
+// subNotImplemented prints the in-family unknown-subcommand line (audit 04
+// C7). Text preserved verbatim.
+func subNotImplemented(family, sub string) int {
+	fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: %s %s\n", family, sub)
+	return 3
+}
+
+// humanWriter suppresses human-readable output when --json was requested
+// (audit 04 C5: five byte-identical copies).
+func humanWriter(jsonOut bool) io.Writer {
+	if jsonOut {
+		return io.Discard
+	}
+	return os.Stdout
+}
+
+// encodeJSON prints v as indented JSON, ignoring write errors (matching the
+// historical p5 helper). Sites that must fail on a closed stdout use
+// encodeJSONE.
+func encodeJSON(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+// encodeJSONE prints indented JSON and returns the encode error so callers
+// keep their rc=1-on-closed-stdout contract (audit 04 C4).
+func encodeJSONE(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// trunc shortens s to n chars, "-" when empty (audit 04 C11: short()/sha8()
+// merges; callers keep their own n).
+func trunc(s string, n int) string {
+	if s == "" {
+		return "-"
+	}
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
 func extractRoot(args []string) (string, []string) {
 	var rf string
 	rest := make([]string, 0, len(args))
@@ -71,11 +191,16 @@ commands:
   path resolve                                  show resolved roots and source
   path check --kind K --path P                  validate a write target
   write --kind K --path P --from FILE|-         policy-checked atomic write (with backup)
+  write ... --dry-run                           report the would-write target, write nothing
   backup list                                   list backups
   backup restore --from B --to KIND:PATH        restore a backup through the policy
   integration list                              list pinned components from manifest.lock.toml
   integration verify                            cache-vs-pin consistency (commit/tree/worktree)
   integration plan <id>                         dry-run activation plan (JSON; executes nothing)
+  integration stage <id>                        stage a release tree into staging/<generation>
+  integration apply <id>                        approval-gated 15-step activation (= activate)
+  integration activate <id>                     alias of apply (identical code path)
+  integration deactivate                        remove the current pointer (releases/staging intact)
   knowledge index [--rebuild] [--json]          rebuild FTS5 index over shared/knowledge + hub/docs (derived)
   knowledge search <query> [--json] [--limit N] [--domain knowledge|docs|all]
                                                 offline phrase search (path + domain + snippet)
@@ -108,6 +233,7 @@ commands:
   session inbox [--json]                        sealed shards from peers, not yet ingested
   session import --from DIR [--json]            ingest peer shards; dedupe by event_id (idempotent)
   cas put --from FILE [--name N] [--expect-sha S]
+                                        (--json prints the CAS record envelope)
                                                 content-addressed store (hash mismatch -> reject)
   cas get --name N | --sha S [--out FILE]       missing blob -> SYNC_PENDING (exit 4), never repaired
   cas verify [--json]                           recompute every blob hash
@@ -116,8 +242,10 @@ commands:
   bundle create --repo R [--json]               git bundle -> shared/artifacts/git-bundles
   bundle verify --bundle B [--repo R] [--json]  structure + prerequisite check
   bundle import --bundle B --repo R [--merge]   fetch (and fast-forward merge); PENDING -> IMPORTED
+                                        (--json prints the import envelope)
   bundle list [--json]                          bundles with PENDING/IMPORTED state
   conflict record --path P [--json]             record this machine's hash for a mutable doc
+                                        (--rebase refreshes the recorded baseline)
   conflict scan [--json]                        three-way base-hash compare; exit 1 on CONFLICT
   conflict find [--json]                        list *.sync-conflict-* files (detect only)
   conflict backup [--json]                      copy them to hub/var/backup; originals kept
@@ -134,6 +262,17 @@ commands:
   mcp serve [--audit PATH] [--no-audit]         stdio JSON-RPC MCP server (shared-domain tools)
   internal atomic-write --target T --size N [--chunk-delay ms] [--kill-after N] [--fail-verify]
   internal sweep --dir D
+  internal atomic-write ... --backup-dir DIR    keep the pre-existing target as a backup
+  internal current-activate --target T [--health-fail]
+                                        TEST HOOK: activates T with NO approval marker
+                                        (bypasses the integration apply gate; never use in
+                                        production; gate scripts only)
+  internal current-show                       print the current generation pointer
+  internal current-deactivate                 remove the current pointer (idempotent, rc=0
+                                        when absent; the product command is
+                                        "integration deactivate", which reports rc=1)
+  internal skill-import --from DIR [--into S] [--dry-run]
+                                        (= skills import, human output only)
 
 write kinds: %s
 
@@ -357,24 +496,18 @@ func cmdProject(rootFlag string, args []string) int {
 			fmt.Fprintln(os.Stderr, "usage: hub project archive <name> [--json]")
 			return 1
 		}
-		w := io.Writer(os.Stdout)
-		if *jsonOut {
-			w = io.Discard // JSON envelope carries the record; suppress the human line
-		}
+		w := humanWriter(*jsonOut)
 		res, err := project.Archive(r, pos[0], w)
 		if err != nil {
 			errExit(err)
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(res)
+			encodeJSON(res)
 		}
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: project %s\n", args[0])
-		return 3
+		return subNotImplemented("project", args[0])
 	}
 }
 
@@ -419,8 +552,7 @@ func cmdPath(rootFlag string, args []string) int {
 		fmt.Printf("OK kind=%s target=%s domain=%s\n", k, abs, dr)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: path %s\n", args[0])
-		return 3
+		return subNotImplemented("path", args[0])
 	}
 }
 
@@ -538,16 +670,14 @@ func cmdBackup(rootFlag string, args []string) int {
 		fmt.Printf("RESTORED %s from %s\n", abs, *from)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: backup %s\n", args[0])
-		return 3
+		return subNotImplemented("backup", args[0])
 	}
 }
 
 func cmdIntegration(rootFlag string, args []string) int {
 	if len(args) == 0 {
 		// P1 invariant: bare command stays NOT_IMPLEMENTED (gate assertion).
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub integration (subcommands implemented so far: list, verify, plan, stage, apply, activate, deactivate)")
-		return 3
+		return bareFamilyNI("integration", "list", "verify", "plan", "stage", "apply", "activate", "deactivate")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -571,26 +701,30 @@ func cmdIntegration(rootFlag string, args []string) int {
 	case "stage":
 		// Delegates to the update transaction machinery (same as `update stage`).
 		return updateStage(rootFlag, args[1:])
-	case "apply":
-		// Delegates to the update transaction machinery (same as `update apply`).
-		return updateApply(rootFlag, args[1:])
-	case "activate":
-		// Activation transaction: the approval-gated update.Apply 15-step
-		// transaction (same code path as `update apply`). Without an approval
-		// marker this renders a dry-run (zero writes, current untouched).
+	case "apply", "activate":
+		// Audit 04 C13: `activate` and `apply` were byte-identical cases in
+		// the same switch — merged. Activation transaction: the
+		// approval-gated update.Apply 15-step transaction (same code path
+		// as `update apply`). Without an approval marker this renders a
+		// dry-run (zero writes, current untouched).
 		return updateApply(rootFlag, args[1:])
 	case "deactivate":
 		return integrationDeactivate(rootFlag, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: integration %s\n", args[0])
-		return 3
+		return subNotImplemented("integration", args[0])
 	}
 }
 
 // integrationDeactivate removes the current generation pointer, deactivating
 // the active integration. Releases/staging are left intact (non-destructive).
+// integrationDeactivate is the PRODUCT counterpart of the internal
+// current-deactivate test hook (audit 04 D8: rc semantics intentionally
+// differ — this one fails rc=1 when current is absent).
 func integrationDeactivate(rootFlag string, args []string) int {
-	jsonOut, _, _, _, _ := extractFlags(args)
+	jsonOut, _, _, _, _, unknown := extractFlags(args)
+	if rc, bad := rejectUnknownFlags(unknown, "usage: hub integration deactivate [--json]"); bad {
+		return rc
+	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
@@ -605,9 +739,7 @@ func integrationDeactivate(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(map[string]any{"deactivated": true, "current": "absent"})
+		encodeJSON(map[string]any{"deactivated": true, "current": "absent"})
 	} else {
 		fmt.Println("current: REMOVED (integration deactivated; releases intact)")
 	}
@@ -617,8 +749,7 @@ func integrationDeactivate(rootFlag string, args []string) int {
 func cmdKnowledge(rootFlag string, args []string) int {
 	if len(args) == 0 {
 		// P1 invariant: bare command stays NOT_IMPLEMENTED (gate assertion).
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub knowledge (subcommands implemented so far: index, search, embed)")
-		return 3
+		return bareFamilyNI("knowledge", "index", "search", "embed")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -638,9 +769,7 @@ func cmdKnowledge(rootFlag string, args []string) int {
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(st)
+			encodeJSON(st)
 			return 0
 		}
 		fmt.Printf("index: added=%d updated=%d deleted=%d skipped=%d total=%d db=%s\n",
@@ -649,59 +778,44 @@ func cmdKnowledge(rootFlag string, args []string) int {
 	case "search":
 		// Flags may follow the positional query (contract: search <query> [--json]);
 		// Go's flag package stops at the first positional, so pre-extract them.
-		jsonOut := false
 		limit := 20
-		domain := kbindex.DomainAll
-		var pos []string
+		dom := kbindex.DomainAll
 		rest := args[1:]
-		for i := 0; i < len(rest); i++ {
-			switch {
-			case rest[i] == "--json":
-				jsonOut = true
-			case rest[i] == "--limit" && i+1 < len(rest):
-				n, err := strconv.Atoi(rest[i+1])
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "invalid --limit %q\n", rest[i+1])
-					return 1
-				}
-				limit = n
-				i++
-			case strings.HasPrefix(rest[i], "--limit="):
-				n, err := strconv.Atoi(strings.TrimPrefix(rest[i], "--limit="))
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "invalid --limit %q\n", rest[i])
-					return 1
-				}
-				limit = n
-			case rest[i] == "--domain" && i+1 < len(rest):
-				domain = rest[i+1]
-				i++
-			case strings.HasPrefix(rest[i], "--domain="):
-				domain = strings.TrimPrefix(rest[i], "--domain=")
-			default:
-				pos = append(pos, rest[i])
+		vals, bools, pos, _, dangling := flagscan(rest, map[string]bool{
+			"json": false, "limit": true, "domain": true,
+		})
+		jsonOut := bools["json"]
+		if len(dangling) > 0 {
+			fmt.Fprintf(os.Stderr, "%s requires a value\n", dangling[0])
+			return 1
+		}
+		if fv, ok := vals["limit"]; ok {
+			n, lerr := parseLimit(fv)
+			if lerr != nil {
+				fmt.Fprintln(os.Stderr, lerr)
+				return 1
 			}
+			limit = n
+		}
+		if fv, ok := vals["domain"]; ok {
+			dom = fv.Val
 		}
 		q := strings.Join(pos, " ")
 		if q == "" {
 			fmt.Fprintln(os.Stderr, "usage: hub knowledge search <query> [--json] [--limit N] [--domain knowledge|docs|all]")
 			return 1
 		}
-		switch domain {
-		case kbindex.DomainAll, kbindex.DomainKnowledge, kbindex.DomainDocs:
-		default:
-			fmt.Fprintf(os.Stderr, "invalid --domain %q (want knowledge|docs|all)\n", domain)
+		if verr := validateDomain(dom); verr != nil {
+			fmt.Fprintln(os.Stderr, verr)
 			return 1
 		}
-		hits, err := kbindex.Search(r, q, limit, domain)
+		hits, err := kbindex.Search(r, q, limit, dom)
 		if err != nil {
 			errExit(err)
 			return 1
 		}
 		if jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(hits)
+			encodeJSON(hits)
 			return 0
 		}
 		for _, h := range hits {
@@ -725,17 +839,14 @@ func cmdKnowledge(rootFlag string, args []string) int {
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(res)
+			encodeJSON(res)
 			return 0
 		}
 		fmt.Printf("embed: docs=%d chunks=%d embedded=%d skipped=%d deleted=%d dims=%d db=%s\n",
 			res.Docs, res.Chunks, res.Embedded, res.Skipped, res.Deleted, res.Dims, res.DB)
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: knowledge %s\n", args[0])
-		return 3
+		return subNotImplemented("knowledge", args[0])
 	}
 }
 
@@ -746,21 +857,21 @@ func cmdKnowledge(rootFlag string, args []string) int {
 func cmdReindex(rootFlag string, args []string) int {
 	fs := flag.NewFlagSet("reindex", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "machine-readable output")
-	domain := fs.String("domain", "", "rebuild only this domain (knowledge|docs|all; default: all)")
+	domFlag := fs.String("domain", "", "rebuild only this domain (knowledge|docs|all; default: all)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	switch *domain {
+	switch *domFlag {
 	case "", kbindex.DomainAll, kbindex.DomainKnowledge, kbindex.DomainDocs:
 	default:
-		fmt.Fprintf(os.Stderr, "invalid --domain %q (want knowledge|docs|all)\n", *domain)
+		fmt.Fprintf(os.Stderr, "invalid --domain %q (want knowledge|docs|all)\n", *domFlag)
 		return 1
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
 		return 1
 	}
-	dom := *domain
+	dom := *domFlag
 	if dom == "" {
 		dom = kbindex.DomainAll
 	}
@@ -786,9 +897,7 @@ func cmdReindex(rootFlag string, args []string) int {
 			Cleared int    `json:"cleared"`
 			*kbindex.Stats
 		}{dom, cleared, st}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(out)
+		encodeJSON(out)
 		return 0
 	}
 	fmt.Printf("reindex: domain=%s cleared=%d added=%d updated=%d deleted=%d skipped=%d total=%d db=%s\n",
@@ -813,53 +922,38 @@ type searchOutput struct {
 // auto mode (warning on stderr, rc stays 0). Explicit --mode vector demands
 // vectors: endpoint/store failure -> rc=1.
 func cmdSearch(rootFlag string, args []string) int {
-	jsonOut := false
 	limit := 20
-	domain := kbindex.DomainAll
+	dom := kbindex.DomainAll
 	mode := "auto"
-	var pos []string
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--json":
-			jsonOut = true
-		case args[i] == "--limit" && i+1 < len(args):
-			n, err := strconv.Atoi(args[i+1])
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "invalid --limit %q\n", args[i+1])
-				return 1
-			}
-			limit = n
-			i++
-		case strings.HasPrefix(args[i], "--limit="):
-			n, err := strconv.Atoi(strings.TrimPrefix(args[i], "--limit="))
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "invalid --limit %q\n", args[i])
-				return 1
-			}
-			limit = n
-		case args[i] == "--domain" && i+1 < len(args):
-			domain = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--domain="):
-			domain = strings.TrimPrefix(args[i], "--domain=")
-		case args[i] == "--mode" && i+1 < len(args):
-			mode = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--mode="):
-			mode = strings.TrimPrefix(args[i], "--mode=")
-		default:
-			pos = append(pos, args[i])
+	vals, bools, pos, _, dangling := flagscan(args, map[string]bool{
+		"json": false, "limit": true, "domain": true, "mode": true,
+	})
+	jsonOut := bools["json"]
+	if len(dangling) > 0 {
+		fmt.Fprintf(os.Stderr, "%s requires a value\n", dangling[0])
+		return 1
+	}
+	if fv, ok := vals["limit"]; ok {
+		n, lerr := parseLimit(fv)
+		if lerr != nil {
+			fmt.Fprintln(os.Stderr, lerr)
+			return 1
 		}
+		limit = n
+	}
+	if fv, ok := vals["domain"]; ok {
+		dom = fv.Val
+	}
+	if fv, ok := vals["mode"]; ok {
+		mode = fv.Val
 	}
 	q := strings.Join(pos, " ")
 	if q == "" {
 		fmt.Fprintln(os.Stderr, "usage: hub search <query> [--json] [--limit N] [--domain knowledge|docs|all] [--mode auto|fts|vector]")
 		return 1
 	}
-	switch domain {
-	case kbindex.DomainAll, kbindex.DomainKnowledge, kbindex.DomainDocs:
-	default:
-		fmt.Fprintf(os.Stderr, "invalid --domain %q (want knowledge|docs|all)\n", domain)
+	if verr := validateDomain(dom); verr != nil {
+		fmt.Fprintln(os.Stderr, verr)
 		return 1
 	}
 	switch mode {
@@ -876,7 +970,7 @@ func cmdSearch(rootFlag string, args []string) int {
 	var vecHits []kbvec.Hit
 	if mode != "vector" {
 		var err error
-		ftsHits, err = kbindex.Search(r, q, limit, domain)
+		ftsHits, err = kbindex.Search(r, q, limit, dom)
 		if err != nil {
 			errExit(err)
 			return 1
@@ -884,7 +978,7 @@ func cmdSearch(rootFlag string, args []string) int {
 	}
 	if mode != "fts" {
 		var err error
-		vecHits, err = kbvec.Search(r, q, limit, domain, kbvec.DefaultEndpoint)
+		vecHits, err = kbvec.Search(r, q, limit, dom, kbvec.DefaultEndpoint)
 		if err != nil {
 			if mode == "vector" {
 				errExit(err)
@@ -911,12 +1005,10 @@ func cmdSearch(rootFlag string, args []string) int {
 	} else if hasVec {
 		overall = "vector"
 	}
-	out := searchOutput{Query: q, Mode: mode, Domain: domain, RetrievalMode: overall,
+	out := searchOutput{Query: q, Mode: mode, Domain: dom, RetrievalMode: overall,
 		FTSHits: len(ftsHits), VectorHits: len(vecHits), Results: results}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(out)
+		encodeJSON(out)
 		return 0
 	}
 	for _, res := range results {
@@ -929,8 +1021,7 @@ func cmdSearch(rootFlag string, args []string) int {
 func cmdMemory(rootFlag string, args []string) int {
 	if len(args) == 0 {
 		// P1 invariant: bare command stays NOT_IMPLEMENTED (gate assertion).
-		fmt.Fprintln(os.Stderr, "NOT_IMPLEMENTED: hub memory (subcommands implemented so far: list)")
-		return 3
+		return bareFamilyNI("memory", "list")
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -949,9 +1040,7 @@ func cmdMemory(rootFlag string, args []string) int {
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(ents)
+			encodeJSON(ents)
 			return 0
 		}
 		for _, e := range ents {
@@ -974,9 +1063,7 @@ func cmdMemory(rootFlag string, args []string) int {
 			}
 			if *jsonOut {
 				out := map[string]any{"sealed_at": rec.SealedAt, "count": rec.Count, "root_digest": rec.RootDigest, "drift": drift, "clean": len(drift) == 0}
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				enc.Encode(out)
+				encodeJSON(out)
 				if len(drift) > 0 {
 					return 1
 				}
@@ -998,16 +1085,13 @@ func cmdMemory(rootFlag string, args []string) int {
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(rec)
+			encodeJSON(rec)
 			return 0
 		}
 		fmt.Printf("MEMORY_SEAL_OK entries=%d root_digest=%s -> %s\n", rec.Count, rec.RootDigest, memseal.SealPath(r))
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: memory %s\n", args[0])
-		return 3
+		return subNotImplemented("memory", args[0])
 	}
 }
 
@@ -1016,6 +1100,30 @@ func cmdMemory(rootFlag string, args []string) int {
 // into the SSOT three-level tree shared/agents/<machine>/<harness>/<agent>/
 // skills goes through the skillpipe collision gate, which this command
 // exposes as a top-level family. S3 scoped the gate per agent subtree.
+// runSkillImport is the single implementation behind `skills import` and
+// `internal skill-import` (audit 04 C14). reqName carries the command name
+// used in the --from diagnostic so both spellings keep their exact text.
+func runSkillImport(r *root.Roots, reqName, from, into string, dry, jsonOut bool) int {
+	if from == "" {
+		fmt.Fprintf(os.Stderr, "%s: --from required\n", reqName)
+		return 1
+	}
+	w := humanWriter(jsonOut)
+	if err := skillpipe.Import(r, from, into, dry, w); err != nil {
+		errExit(err)
+		return 1
+	}
+	if jsonOut {
+		infos, err := skillpipe.List(r)
+		if err != nil {
+			errExit(err)
+			return 1
+		}
+		encodeJSON(map[string]any{"dry_run": dry, "skills": infos})
+	}
+	return 0
+}
+
 func cmdSkills(rootFlag string, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: hub skills list|import|adopt|verify ...")
@@ -1041,9 +1149,7 @@ func cmdSkills(rootFlag string, args []string) int {
 				return 1
 			}
 			if *jsonOut {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				enc.Encode(map[string]any{"duplicates": groups, "count": len(groups)})
+				encodeJSON(map[string]any{"duplicates": groups, "count": len(groups)})
 				return 0
 			}
 			for _, g := range groups {
@@ -1067,9 +1173,7 @@ func cmdSkills(rootFlag string, args []string) int {
 			infos = filtered
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(infos)
+			encodeJSON(infos)
 			return 0
 		}
 		for _, s := range infos {
@@ -1086,29 +1190,7 @@ func cmdSkills(rootFlag string, args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 1
 		}
-		if *from == "" {
-			fmt.Fprintln(os.Stderr, "skills import: --from required")
-			return 1
-		}
-		w := io.Writer(os.Stdout)
-		if *jsonOut {
-			w = io.Discard
-		}
-		if err := skillpipe.Import(r, *from, *into, *dry, w); err != nil {
-			errExit(err)
-			return 1
-		}
-		if *jsonOut {
-			infos, err := skillpipe.List(r)
-			if err != nil {
-				errExit(err)
-				return 1
-			}
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(map[string]any{"dry_run": *dry, "skills": infos})
-		}
-		return 0
+		return runSkillImport(r, "skills import", *from, *into, *dry, *jsonOut)
 	case "adopt":
 		fs := flag.NewFlagSet("skills adopt", flag.ContinueOnError)
 		from := fs.String("from", "", "source <machine>/<harness>/<agent>/<skill-name>; the name may be a category path (creative/foo) (required; not guessed)")
@@ -1141,9 +1223,7 @@ func cmdSkills(rootFlag string, args []string) int {
 				}
 			}
 			if *jsonOut {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				enc.Encode(map[string]any{"lines": lines, "adopt": len(lines), "stale": stale, "missing": missing})
+				encodeJSON(map[string]any{"lines": lines, "adopt": len(lines), "stale": stale, "missing": missing})
 				return 0
 			}
 			for _, l := range lines {
@@ -1170,19 +1250,14 @@ func cmdSkills(rootFlag string, args []string) int {
 		}
 		fromScope := strings.Join(segs[:3], "/")
 		fromName := strings.Join(segs[3:], "/")
-		w := io.Writer(os.Stdout)
-		if *jsonOut {
-			w = io.Discard
-		}
+		w := humanWriter(*jsonOut)
 		res, err := skillpipe.Adopt(r, fromScope, fromName, *intoScope, *dry, w)
 		if err != nil {
 			errExit(err)
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(res)
+			encodeJSON(res)
 		}
 		return 0
 	case "verify":
@@ -1197,9 +1272,7 @@ func cmdSkills(rootFlag string, args []string) int {
 			return 1
 		}
 		if *jsonOut {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			enc.Encode(map[string]any{"problems": problems, "clean": len(problems) == 0})
+			encodeJSON(map[string]any{"problems": problems, "clean": len(problems) == 0})
 			if len(problems) > 0 {
 				return 1
 			}
@@ -1215,8 +1288,7 @@ func cmdSkills(rootFlag string, args []string) int {
 		fmt.Fprintf(os.Stderr, "SKILLS_VERIFY_FAIL %d\n", len(problems))
 		return 1
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: skills %s\n", args[0])
-		return 3
+		return subNotImplemented("skills", args[0])
 	}
 }
 
@@ -1238,10 +1310,7 @@ func cmdCanary(rootFlag string, args []string) int {
 		return 1
 	}
 	if *selfTest {
-		w := io.Writer(os.Stdout)
-		if *jsonOut {
-			w = io.Discard
-		}
+		w := humanWriter(*jsonOut)
 		if err := canary.SelfTest(w); err != nil {
 			errExit(err)
 			return 1
@@ -1262,15 +1331,10 @@ func cmdCanary(rootFlag string, args []string) int {
 		return 1
 	}
 	results := canary.Evaluate(doc)
-	w := io.Writer(os.Stdout)
-	if *jsonOut {
-		w = io.Discard
-	}
+	w := humanWriter(*jsonOut)
 	failed := canary.Report(results, w)
 	if *jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.Encode(map[string]any{"transcript": *transcript, "results": results, "failed": failed})
+		encodeJSON(map[string]any{"transcript": *transcript, "results": results, "failed": failed})
 	}
 	if failed > 0 {
 		return 1
@@ -1314,34 +1378,32 @@ func cmdAudit(rootFlag string, args []string) int {
 	jsonOut := false
 	tool := ""
 	limit := 10
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--json":
-			jsonOut = true
-		case args[i] == "--tool" && i+1 < len(args):
-			tool = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--tool="):
-			tool = strings.TrimPrefix(args[i], "--tool=")
-		case args[i] == "--limit" && i+1 < len(args):
-			n, err := strconv.Atoi(args[i+1])
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "invalid --limit %q\n", args[i+1])
-				return 1
-			}
-			limit = n
-			i++
-		case strings.HasPrefix(args[i], "--limit="):
-			n, err := strconv.Atoi(strings.TrimPrefix(args[i], "--limit="))
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "invalid --limit %q\n", args[i])
-				return 1
-			}
-			limit = n
-		default:
-			fmt.Fprintf(os.Stderr, "audit: unexpected argument %q\n", args[i])
+	vals, bools, pos, unknownDash, dangling := flagscan(args, map[string]bool{
+		"json": false, "tool": true, "limit": true,
+	})
+	jsonOut = bools["json"]
+	for _, d := range dangling {
+		fmt.Fprintf(os.Stderr, "%s requires a value\n", d)
+		return 1
+	}
+	if fv, ok := vals["tool"]; ok {
+		tool = fv.Val
+	}
+	if fv, ok := vals["limit"]; ok {
+		n, lerr := parseLimit(fv)
+		if lerr != nil {
+			fmt.Fprintln(os.Stderr, lerr)
 			return 1
 		}
+		limit = n
+	}
+	if len(pos) > 0 || len(unknownDash) > 0 {
+		unexp := pos
+		if len(unexp) == 0 {
+			unexp = unknownDash
+		}
+		fmt.Fprintf(os.Stderr, "audit: unexpected argument %q\n", unexp[0])
+		return 1
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -1354,10 +1416,8 @@ func cmdAudit(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(sum); err != nil {
-			errExit(err)
+		if jerr := encodeJSONE(sum); jerr != nil {
+			errExit(jerr)
 			return 1
 		}
 		return 0
@@ -1405,24 +1465,26 @@ func cmdGC(rootFlag string, args []string) int {
 // cmdExport builds and self-verifies the delivery package (F5). Flags may
 // appear in any order — same pre-extraction contract as `knowledge search`.
 func cmdExport(rootFlag string, args []string) int {
-	jsonOut := false
 	out := ""
-	skipTests := false
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--json":
-			jsonOut = true
-		case args[i] == "--skip-tests":
-			skipTests = true
-		case args[i] == "--out" && i+1 < len(args):
-			out = args[i+1]
-			i++
-		case strings.HasPrefix(args[i], "--out="):
-			out = strings.TrimPrefix(args[i], "--out=")
-		default:
-			fmt.Fprintf(os.Stderr, "export: unexpected argument %q\n", args[i])
-			return 1
+	vals, bools, pos, unknownDash, dangling := flagscan(args, map[string]bool{
+		"json": false, "skip-tests": false, "out": true,
+	})
+	jsonOut := bools["json"]
+	skipTests := bools["skip-tests"]
+	for _, d := range dangling {
+		fmt.Fprintf(os.Stderr, "%s requires a value\n", d)
+		return 1
+	}
+	if fv, ok := vals["out"]; ok {
+		out = fv.Val
+	}
+	if len(pos) > 0 || len(unknownDash) > 0 {
+		unexp := pos
+		if len(unexp) == 0 {
+			unexp = unknownDash
 		}
+		fmt.Fprintf(os.Stderr, "export: unexpected argument %q\n", unexp[0])
+		return 1
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {
@@ -1434,10 +1496,8 @@ func cmdExport(rootFlag string, args []string) int {
 		return 1
 	}
 	if jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(res); err != nil {
-			errExit(err)
+		if jerr := encodeJSONE(res); jerr != nil {
+			errExit(jerr)
 			return 1
 		}
 		return 0
@@ -1515,6 +1575,12 @@ func cmdInternal(rootFlag string, args []string) int {
 		fmt.Printf("swept %d orphan(s) in %s\n", n, *dir)
 		return 0
 	case "current-activate":
+		// TEST HOOK ONLY (audit 04 D4/C15 — 勿删,gate 依赖): activates the
+		// target with NO approval marker, bypassing the integration apply
+		// gate. This is the sole activation-invariant test primitive for
+		// the P2 generation layer; never use it in production. MCP exposes
+		// no path to gen, so the blast radius is the local shell.
+		// See also: integration apply (the approval-gated product path).
 		fs := flag.NewFlagSet("current-activate", flag.ContinueOnError)
 		target := fs.String("target", "", "generation dir to point current at")
 		healthFail := fs.Bool("health-fail", false, "inject a failing health check (test hook)")
@@ -1558,6 +1624,10 @@ func cmdInternal(rootFlag string, args []string) int {
 		}
 		return 0
 	case "current-deactivate":
+		// TEST HOOK ONLY (audit 04 D8/C15 — 勿删): same action as
+		// "integration deactivate" with INTENTIONALLY different rc
+		// semantics: idempotent rc=0 when current is absent (gen.
+		// Deactivate). The product command reports rc=1. Do not "unify".
 		r, ok := resolve(rootFlag)
 		if !ok {
 			return 1
@@ -1577,21 +1647,12 @@ func cmdInternal(rootFlag string, args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 1
 		}
-		if *from == "" {
-			fmt.Fprintln(os.Stderr, "skill-import: --from required")
-			return 1
-		}
 		r, ok := resolve(rootFlag)
 		if !ok {
 			return 1
 		}
-		if err := skillpipe.Import(r, *from, *into, *dry, os.Stdout); err != nil {
-			errExit(err)
-			return 1
-		}
-		return 0
+		return runSkillImport(r, "skill-import", *from, *into, *dry, false)
 	default:
-		fmt.Fprintf(os.Stderr, "NOT_IMPLEMENTED: internal %s\n", args[0])
-		return 3
+		return subNotImplemented("internal", args[0])
 	}
 }
