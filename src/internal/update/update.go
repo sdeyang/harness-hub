@@ -16,6 +16,7 @@
 package update
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -234,6 +235,26 @@ func NormalizeVersion(v string) string {
 	return v
 }
 
+// firstNumber returns the value of the first digit run in s, or 0 when s has
+// no digits (previously FieldsFunc(...)[0], which panicked on digit-less
+// segments — remote GitHub tags are untrusted input) or when the run
+// overflows int (previously silently 0 via the ignored Atoi error).
+func firstNumber(s string) int {
+	i := strings.IndexFunc(s, func(r rune) bool { return r >= '0' && r <= '9' })
+	if i < 0 {
+		return 0
+	}
+	j := i
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	n, err := strconv.Atoi(s[i:j])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 // CompareSemver compares two normalized versions. Returns -1/0/1.
 func CompareSemver(a, b string) int {
 	pa := strings.SplitN(NormalizeVersion(a), ".", 3)
@@ -241,10 +262,10 @@ func CompareSemver(a, b string) int {
 	for i := 0; i < 3; i++ {
 		var na, nb int
 		if i < len(pa) {
-			na, _ = strconv.Atoi(strings.FieldsFunc(pa[i], func(r rune) bool { return r < '0' || r > '9' })[0])
+			na = firstNumber(pa[i])
 		}
 		if i < len(pb) {
-			nb, _ = strconv.Atoi(strings.FieldsFunc(pb[i], func(r rune) bool { return r < '0' || r > '9' })[0])
+			nb = firstNumber(pb[i])
 		}
 		if na != nb {
 			if na < nb {
@@ -266,8 +287,7 @@ func BumpType(current, target string) string {
 	pt := strings.SplitN(NormalizeVersion(target), ".", 3)
 	getM := func(parts []string, idx int) int {
 		if idx < len(parts) {
-			n, _ := strconv.Atoi(strings.FieldsFunc(parts[idx], func(r rune) bool { return r < '0' || r > '9' })[0])
-			return n
+			return firstNumber(parts[idx])
 		}
 		return 0
 	}
@@ -517,20 +537,36 @@ func ListGenerations(r *root.Roots) ([]string, error) {
 // ---------------------------------------------------------------------------
 
 // AppendHistory appends an entry to the update history file.
+//
+// A non-empty file that fails to parse is reported as corrupt: the entry is
+// NOT appended and the file is NOT rewritten. Silently resetting the log on
+// parse errors would destroy the audit trail that Rollback relies on to find
+// the current/previous generations. An empty (or whitespace-only) file is a
+// legitimate empty history.
 func AppendHistory(r *root.Roots, entry HistoryEntry) error {
 	path := HistoryPath(r)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	var entries []HistoryEntry
-	if raw, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(raw, &entries)
+	raw, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &entries); err != nil {
+				return fmt.Errorf("update history %s is corrupt: %w (refusing to overwrite; repair manually)", path, err)
+			}
+		}
+	case os.IsNotExist(err):
+		// starting fresh
+	default:
+		return fmt.Errorf("read update history: %w", err)
 	}
 	if entries == nil {
 		entries = []HistoryEntry{}
 	}
 	entries = append(entries, entry)
-	raw, err := json.MarshalIndent(entries, "", "  ")
+	raw, err = json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
 	}

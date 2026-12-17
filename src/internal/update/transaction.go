@@ -479,34 +479,69 @@ func preflight(r *root.Roots) []string {
 // backupState snapshots the pre-transaction state into hub/var/backup/
 // (UPDATE-POLICY.md §1 step 3): the manifest, the current pointer state, and
 // the active generation's lock. Returns the backup directory.
+//
+// Every write failure and every manifest read failure (other than "file does
+// not exist", a legal pre-init state) is returned as an error: the 15-step
+// transaction must not proceed on an incomplete rollback safety net. The
+// current generation lock is auxiliary — a failure to back it up is recorded
+// in pointer-state.json as a diagnostic note instead of failing the backup.
 func backupState(r *root.Roots, id string) (string, error) {
 	dir := filepath.Join(r.Sys, "var", "backup",
 		fmt.Sprintf("apply-%s-%s", id, time.Now().UTC().Format("20060102T150405Z")))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	write := func(name string, data []byte) {
-		_ = os.WriteFile(filepath.Join(dir, name), data, 0o600)
+	if err := backupStateTo(r, id, dir); err != nil {
+		// Keep the partial directory as forensic evidence.
+		return dir, err
 	}
-	if raw, err := os.ReadFile(integration.ManifestPath(r)); err == nil {
-		write("manifest.lock.toml", raw)
+	return dir, nil
+}
+
+// backupStateTo writes the backup payload into dir. Split out from
+// backupState so tests can exercise write failures on a controlled directory.
+func backupStateTo(r *root.Roots, id, dir string) error {
+	write := func(name string, data []byte) error {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			return fmt.Errorf("backup %s: %w", name, err)
+		}
+		return nil
 	}
 	state := map[string]string{
 		"backup_utc":   time.Now().UTC().Format(time.RFC3339),
 		"component_id": id,
 	}
+	raw, err := os.ReadFile(integration.ManifestPath(r))
+	switch {
+	case err == nil:
+		if err := write("manifest.lock.toml", raw); err != nil {
+			return err
+		}
+	case os.IsNotExist(err):
+		state["manifest"] = "ABSENT"
+	default:
+		return fmt.Errorf("backup manifest: read %s: %w", integration.ManifestPath(r), err)
+	}
 	if link, err := os.Readlink(CurrentPath(r)); err == nil {
 		state["current_target"] = link
-		if raw, err := os.ReadFile(filepath.Join(link, "generation.lock.json")); err == nil {
-			write("current-generation.lock.json", raw)
+		if lockRaw, lerr := os.ReadFile(filepath.Join(link, "generation.lock.json")); lerr == nil {
+			if err := write("current-generation.lock.json", lockRaw); err != nil {
+				return err
+			}
+		} else {
+			state["current_lock_backup"] = fmt.Sprintf("FAILED: %v", lerr)
 		}
 	} else {
 		state["current_target"] = "ABSENT"
 	}
-	if raw, err := json.MarshalIndent(state, "", "  "); err == nil {
-		write("pointer-state.json", raw)
+	stateRaw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal pointer state: %w", err)
 	}
-	return dir, nil
+	if err := write("pointer-state.json", stateRaw); err != nil {
+		return err
+	}
+	return nil
 }
 
 // reviewChanges records the offline-reviewable subset of step 6: license

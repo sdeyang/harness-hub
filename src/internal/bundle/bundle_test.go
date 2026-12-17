@@ -49,6 +49,16 @@ func commit(t *testing.T, r *root.Roots, repoArg, path, content string) {
 	for _, args := range [][]string{{"add", path},
 		{"-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-m", "commit " + path}} {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		// Deterministic commit timestamps: the exchange test's two roots
+		// share history only because their initial commits are byte-identical
+		// (same tree, identity, message). With wall-clock timestamps the
+		// SHAs diverge whenever the two commits straddle a second boundary,
+		// making "git merge --ff" fail with "unrelated histories" at random.
+		if len(args) >= 3 && args[len(args)-3] == "commit" {
+			cmd.Env = append(os.Environ(),
+				"GIT_AUTHOR_DATE=2026-01-01T00:00:00 +0800",
+				"GIT_COMMITTER_DATE=2026-01-01T00:00:00 +0800")
+		}
 		if b, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, b)
 		}
