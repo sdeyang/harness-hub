@@ -116,3 +116,23 @@ RED 证据样例(修复前实测):size 相同内容被篡改的 blob 被 Put 报
 
 fixture 适配说明(断言零削弱):gen 两测试补建激活目标目录(M4 新增校验的合法前置);gc/doctor/atomicio 清扫测试经 `SweepMinAge=0` seam 显式表达即时清扫;batch4 Rollback 历史测试补 old-gen ACTIVATED 条目(H-1 目标解析以 history 为据)。
 未通过项目:无。无法运行项目:无。
+
+---
+
+# 第八批测试记录(P3,2026-12-18)
+
+| 命令 | 结果 |
+| --- | --- |
+| `go test -count=1 -run <batch8/flagedge/rc> -v ./internal/{cli,integration,project,mcp}` | RED 确认(`--dryrun` 激活事务真跑、`--jsonx` 降级 rc=0、`REJECT: REJECT:` 前缀叠加、Verify 六面/Archive 确定性/并发派发零测试基线) |
+| `go build ./... && go vet ./...` | rc=0 |
+| `go test -count=1 -v ./internal/cli/` | 4 PASS(TestRcBaseline 39 入口 rc 表、TestFlagEdgeRc、TestFlagscanBasics、TestParseLimitForms) |
+| `go test -count=1 -v ./internal/mcp/` | 61 PASS(59 存量 + TestServeStreamRoundTrip + TestConcurrentToolDispatch) |
+| `go test -count=1 -v ./internal/{integration,project}` | 3 PASS / 5 PASS(新增 TestVerifyFourStates、TestArchiveDeterministicBytes) |
+| `go test -count=1 ./...`(全量) | 零失败行,30 包全 ok |
+| `go test -race -count=1` 改动 13 包(cli/mcp/project/integration/root/gen/update/pathsec/bundle/doctor/hubinit/hashx/atomicio/gc) | 全 ok(hashx 无测试文件) |
+| 真实根 `/tmp/hub-b8 doctor` | rc=1,27 PASS + 2 WARN + 0 FAIL(基线保持) |
+| 真实根 `/tmp/hub-b8 gc --json` | 103-f5-gate 14 条形状断言逐项过(含 `deleted_files==tmp.swept`、`dry_run is False`) |
+| 真实根 NOT_IMPLEMENTED 探针 | `--version`/裸 cas 文案与 rc=3 逐字未动;`--limit abc` rc=1 文案不变 |
+
+RED 证据(修复前实测):`--dryrun` 让 15 步激活事务真跑;`--jsonx` 把 JSON 请求降级为人读输出 rc=0;cas 拒绝文案渲染为 `REJECT: REJECT: content mismatch`;toolList 拆分前后 tools/list 22 工具顺序内容逐字一致(流式往返测试锁定)。
+未通过项目:无。无法运行项目:无。
