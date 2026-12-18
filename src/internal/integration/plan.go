@@ -87,22 +87,11 @@ func stagingGeneration(r *root.Roots, id string) (dir string, commit string) {
 		if !e.IsDir() {
 			continue
 		}
-		lock := filepath.Join(l.Staging, e.Name(), "generation.lock.json")
-		raw, err := os.ReadFile(lock)
+		doc, err := gen.ReadGenerationLock(filepath.Join(l.Staging, e.Name()))
 		if err != nil {
 			continue
 		}
-		var doc struct {
-			Generation string `json:"generation"`
-			Components []struct {
-				ID     string `json:"id"`
-				Commit string `json:"commit"`
-			} `json:"components"`
-		}
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			continue
-		}
-		for _, c := range doc.Components {
+		for _, c := range doc.AllComponents() {
 			if c.ID == id {
 				return filepath.Join(l.Staging, e.Name()), c.Commit
 			}

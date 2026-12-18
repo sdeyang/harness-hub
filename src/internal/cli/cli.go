@@ -187,7 +187,7 @@ commands:
   project new <name>                            create a managed project
   project list                                  list projects
   project status <name>                         project details
-  project adopt <path> [--name n] [--dry-run]   import a repo (non-destructive copy)
+  project adopt <path> [--name n] [--dry-run]   import a tree (non-destructive copy; .git excluded)
   project archive <name> [--json]               package a project into hub/var/archives (non-destructive; originals kept)
   path resolve                                  show resolved roots and source
   path check --kind K --path P                  validate a write target

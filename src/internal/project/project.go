@@ -212,6 +212,9 @@ func scanTree(rootDir string) (files int, bytes int64, err error) {
 			return err
 		}
 		if d.IsDir() {
+			if d.Name() == ".git" { // count what adopt will actually copy (P2-9)
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		files++
@@ -231,6 +234,15 @@ func copyTree(src, dst string) error {
 		rel, err := filepath.Rel(src, p)
 		if err != nil {
 			return err
+		}
+		// P2-9 (audit 3A): .git directories carry machine-local state —
+		// remote URLs (often private), credentials in url.include files,
+		// executable hooks. The adopted tree lives under projects/ and
+		// syncs through Syncthing; shipping .git would leak that state to
+		// every peer. Adopted projects start as plain trees; the owner
+		// runs git init / hub project tooling locally.
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
 		}
 		tp := filepath.Join(dst, rel)
 		switch {
@@ -333,7 +345,7 @@ func Adopt(r *root.Roots, src, name string, dryRun bool, out io.Writer) error {
 	if dryRun {
 		fmt.Fprintf(out, "DRY-RUN adopt %s -> %s\n", sabs, pr)
 		fmt.Fprintf(out, "  files=%d bytes=%d git=%t\n", files, size, existsDir(filepath.Join(sabs, ".git")))
-		fmt.Fprintf(out, "  plan: copy tree into repo/ (original untouched), add project.toml + data/ + var/, ensure .gitignore covers .hub/\n")
+		fmt.Fprintf(out, "  plan: copy tree into repo/ (original untouched; .git excluded — remote URLs/hooks are machine-local), add project.toml + data/ + var/, ensure .gitignore covers .hub/\n")
 		return nil
 	}
 	if err := os.MkdirAll(pr, 0o755); err != nil {

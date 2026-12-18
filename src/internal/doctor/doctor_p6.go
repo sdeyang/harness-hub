@@ -4,13 +4,14 @@
 package doctor
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
+	"hub/internal/gen"
 	"hub/internal/root"
 	"hub/internal/uplock"
 )
@@ -51,31 +52,18 @@ func p6Checks(rep *report, r *root.Roots) {
 				continue
 			}
 			count++
-			glPath := filepath.Join(stagingRoot, e.Name(), "generation.lock.json")
-			raw, err := os.ReadFile(glPath)
+			gl, err := gen.ReadGenerationLock(filepath.Join(stagingRoot, e.Name()))
 			if err != nil {
-				problems = append(problems, e.Name()+": missing generation.lock.json")
+				if strings.Contains(err.Error(), "parse generation.lock.json") {
+					problems = append(problems, e.Name()+": unparsable generation.lock.json")
+				} else {
+					problems = append(problems, e.Name()+": missing generation.lock.json")
+				}
 				continue
 			}
-			// Parse generically: accept both P2 (components[]) and P6 (component{}) schemas
-			var gl struct {
-				Generation string `json:"generation"`
-				Component  *struct {
-					ID string `json:"id"`
-				} `json:"component"`
-				Components *[]struct {
-					ID string `json:"id"`
-				} `json:"components"`
-			}
-			if err := json.Unmarshal(raw, &gl); err != nil {
-				problems = append(problems, e.Name()+": unparsable generation.lock.json")
-				continue
-			}
-			hasID := gl.Component != nil && gl.Component.ID != ""
-			if !hasID && gl.Components != nil && len(*gl.Components) > 0 {
-				hasID = (*gl.Components)[0].ID != ""
-			}
-			if gl.Generation == "" || !hasID {
+			// R-12: single tolerant parser in gen accepts P2 (components[])
+			// and P6 (component{}) schemas.
+			if !gl.Complete() {
 				problems = append(problems, e.Name()+": generation.lock.json incomplete (no generation id or component id)")
 			}
 		}
@@ -94,8 +82,8 @@ func p6Checks(rep *report, r *root.Roots) {
 		// current absent = zero activation = expected pass
 		rep.add("generation-consistency", "pass", "warn", "current pointer absent (zero activation maintained)")
 	} else {
-		glPath := filepath.Join(target, "generation.lock.json")
-		if _, err := os.Stat(glPath); err != nil {
+		gl, err := gen.ReadGenerationLock(target)
+		if err != nil || !gl.Complete() {
 			rep.add("generation-consistency", "warn", "warn", fmt.Sprintf("current -> %s but no generation.lock.json at target", target))
 		} else {
 			rep.add("generation-consistency", "pass", "warn", fmt.Sprintf("current -> %s with valid generation.lock.json", target))

@@ -171,6 +171,20 @@ func argInt(args map[string]any, k string, def int) int {
 	return def
 }
 
+// argLimit is the single limit semantics for every list/search tool
+// (R-11, audit 3A): negative collapses to the default, values above max
+// are clamped, and def==0 means "all" for pure list tools.
+func argLimit(args map[string]any, def, max int) int {
+	v := argInt(args, "limit", def)
+	if v < 0 {
+		v = def
+	}
+	if v > max {
+		v = max
+	}
+	return v
+}
+
 func okJSON(v any) Result {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -211,7 +225,7 @@ func toolsCore() []Tool {
 			Audited:     true,
 			Params: []Param{
 				{Name: "query", Type: "string", Description: "search phrase", Required: true},
-				{Name: "limit", Type: "integer", Description: "max hits (default 20)"},
+				{Name: "limit", Type: "integer", Description: "max hits (default 20, clamped to 500)"},
 				{Name: "domain", Type: "string", Description: "restrict to one index domain (default all)", Enum: []string{"knowledge", "docs", "all"}},
 			},
 			Handler: func(s *Server, a map[string]any) Result {
@@ -219,7 +233,7 @@ func toolsCore() []Tool {
 				if domain == "" {
 					domain = kbindex.DomainAll
 				}
-				hits, err := kbindex.Search(s.Roots, argStr(a, "query"), argInt(a, "limit", 20), domain)
+				hits, err := kbindex.Search(s.Roots, argStr(a, "query"), argLimit(a, 20, 500), domain)
 				if err != nil {
 					return failResult(err)
 				}
@@ -375,14 +389,14 @@ func toolsData() []Tool {
 			Name:        "hub_update_history",
 			Description: "Update transaction history (most recent last).",
 			Params: []Param{
-				{Name: "limit", Type: "integer", Description: "max entries (default 20, newest last)"},
+				{Name: "limit", Type: "integer", Description: "max entries (default 20, clamped to 500, newest last)"},
 			},
 			Handler: func(s *Server, a map[string]any) Result {
 				hs, err := update.ReadHistory(s.Roots)
 				if err != nil {
 					return failResult(err)
 				}
-				limit := argInt(a, "limit", 20)
+				limit := argLimit(a, 20, 500)
 				if limit > 0 && len(hs) > limit {
 					hs = hs[len(hs)-limit:]
 				}
@@ -394,11 +408,15 @@ func toolsData() []Tool {
 			Description: "List session shards per device (open and sealed).",
 			Params: []Param{
 				{Name: "harness", Type: "string", Description: "filter by harness id"},
+				{Name: "limit", Type: "integer", Description: "max shards (default 0 = all; keeps the newest limit entries)"},
 			},
 			Handler: func(s *Server, a map[string]any) Result {
 				shards, err := session.List(s.Roots, argStr(a, "harness"))
 				if err != nil {
 					return failResult(err)
+				}
+				if limit := argLimit(a, 0, 500); limit > 0 && len(shards) > limit {
+					shards = shards[len(shards)-limit:]
 				}
 				return okJSON(map[string]any{"shards": shards, "count": len(shards)})
 			},
@@ -406,10 +424,16 @@ func toolsData() []Tool {
 		{
 			Name:        "hub_memory_list",
 			Description: "List shared/memory entries with sha256 and size.",
+			Params: []Param{
+				{Name: "limit", Type: "integer", Description: "max entries (default 0 = all; keeps the first limit entries)"},
+			},
 			Handler: func(s *Server, a map[string]any) Result {
 				ents, err := kbindex.ListMemory(s.Roots)
 				if err != nil {
 					return failResult(err)
+				}
+				if limit := argLimit(a, 0, 500); limit > 0 && len(ents) > limit {
+					ents = ents[:limit]
 				}
 				return okJSON(map[string]any{"entries": ents, "count": len(ents)})
 			},

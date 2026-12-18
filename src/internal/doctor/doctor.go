@@ -16,6 +16,7 @@ import (
 	"hub/internal/gen"
 	"hub/internal/manifest"
 	"hub/internal/root"
+	"hub/internal/uplock"
 )
 
 // Check is one doctor result.
@@ -56,6 +57,15 @@ func (rep *report) add(name, status, sev, detail string) {
 // Run executes all checks and returns the process exit code.
 func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 	rep := &report{}
+	if fix {
+		// R-13 (audit 3A P2-A2): shared-perm chmod, bin-symlink recreation
+		// and tmp sweeps must not race an in-flight update transaction.
+		// The mutations are skipped for this run; nothing is queued.
+		if st := uplock.Probe(r.Sys); st.Held {
+			fix = false
+			rep.add("fix-lock-coordination", "warn", "warn", "update transaction in progress: --fix mutations skipped this run")
+		}
+	}
 	coreChecks(rep, r, fix)
 	configChecks(rep, r, fix)
 	hygieneChecks(rep, r, fix)

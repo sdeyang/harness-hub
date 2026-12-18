@@ -104,10 +104,15 @@ func TestAdopt(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := filepath.Join(r.Projects, "demo2", "repo")
-	for _, p := range []string{"main.go", "sub/lib.go", ".git", ".gitignore", "AGENTS.md"} {
+	for _, p := range []string{"main.go", "sub/lib.go", ".gitignore", "AGENTS.md"} {
 		if _, err := os.Stat(filepath.Join(repo, p)); err != nil {
 			t.Errorf("copied missing %s: %v", p, err)
 		}
+	}
+	// P2-9 contract change: .git (remote URLs, hooks, machine-local config)
+	// is deliberately NOT copied into the shared tree.
+	if _, err := os.Stat(filepath.Join(repo, ".git")); !os.IsNotExist(err) {
+		t.Error(".git was copied into the adopted tree (P2-9 leak)")
 	}
 	if treeSnapshot(t, src) != before {
 		t.Error("adopt modified the source")
@@ -116,9 +121,12 @@ func TestAdopt(t *testing.T) {
 	if err := Adopt(r, src, "demo2", false, os.Stdout); err == nil {
 		t.Error("second adopt should fail")
 	}
-	// .hub ignored in adopted repo too
-	if err := execCheckIgnore(filepath.Join(r.Projects, "demo2"), ".hub"); err != nil {
-		t.Errorf(".hub not ignored in adopted repo: %v", err)
+	// P2-9: the adopted tree has no .git, so check-ignore is not applicable;
+	// hygiene is the .gitignore FILE content, effective the moment the owner
+	// runs git init locally.
+	ig, err := os.ReadFile(filepath.Join(r.Projects, "demo2", "repo", ".gitignore"))
+	if err != nil || !strings.Contains(string(ig), ".hub") {
+		t.Errorf("adopted repo .gitignore must cover .hub: %v content=%q", err, ig)
 	}
 }
 

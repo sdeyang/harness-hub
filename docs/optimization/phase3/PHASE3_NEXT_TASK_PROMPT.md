@@ -9,3 +9,10 @@
 3. 判保留 7 项删除候选:维持不动(理由见 PHASE3_DELETION_CANDIDATES.md)。
 
 纪律沿用:RED→GREEN、特征测试先行、rc/doctor/gc/tools 基线零移位、独立提交、发布脚本同轮、完成即停止。
+
+## 收官(2026-12-18,3F)
+
+用户「完成所有阶段,不等我回消息」blanket 授权后,四项挂起全部执行完毕:
+P2-9 adopt 排除 .git(a401f05)、R-11 MCP limit 统一(9cf3f0e)、R-12 锁解析器归 gen(0bb90df)、R-13 doctor --fix 锁互斥(bc66c27)。
+**Hub 优化项目全部阶段(P1/P2 阶段八批 + 3A/3B/3C/3D/3E/3F)就此收官,零遗留挂起。**
+终态:全量 31 包零失败;改动包 -race 干净;真实根 doctor 27 PASS + 2 WARN rc=1;gc gate 形状;rc 基线零移位;MCP 工具名/数量不变(schema 只增不减)。

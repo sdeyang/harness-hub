@@ -45,6 +45,15 @@
 七项 RED→GREEN:export 三 exec 超时(30s/15m/45m);cas Put 尺寸门前置(stat)+temp 唯一名(os.CreateTemp,batch10 并发 8 路+崩溃残留测试);integration compDir 空不再读进程 CWD(batch10 诱饵 CWD 测试);conflict Find 吞错转 partial-scan 上报;project Archive 流式(io.Copy + hashx.File);skillpipe 孪生块提取 compareSkillTrees/writeSkillTree(36 测试零改动)。
 **挂起待授权**:P2-9 project Adopt 搬运 .git(remote URL/hooks 入共享树)——既有测试钉住 .git 复制,修复=外部行为变更(adopt 后 repo 无 git、doctor project-repo WARN),按任务书「改变外部行为须单独列出」等拍板。
 
+## 3F 语义决策批(提交 a401f05 / 9cf3f0e / 0bb90df / bc66c27,用户「完成所有阶段,不等我回消息」blanket 授权)
+
+- **P2-9 adopt 排除 .git**(a401f05):remote URL/凭证 include/可执行 hooks 属机器本地状态,projects/ 经 Syncthing 同步=泄露;copyTree/scanTree 跳过 .git,TestAdopt 契约更新为「不复制」,batch11 泄漏探针(私有 URL 全树搜索零命中),dry-run 文案与 usage 标注。外部行为变更已获授权。
+- **R-11 MCP limit 统一**(9cf3f0e):argLimit 单点语义(负→默认、超 500 钳位、列表工具 0=全量);session_list/memory_list 新增 additive limit(默认全量,旧客户端零变化);工具名/数量不变。
+- **R-12 generation.lock 解析器归一 gen**(0bb90df):gen/lock.go 唯一类型+IO,容忍 P2 components[] 与 P6 component{} 双 schema;update 保留别名与委托(导出面零变化、写入字节由 batch9 钉住);doctor p6 与 plan 内联解析删除;generation-consistency 由 stat 升级为真解析。batch11 双 schema+字节兼容测试。
+- **R-13 doctor --fix 与 update 锁互斥**(bc66c27):活跃事务持锁时 --fix 变异整轮跳过 + fix-lock-coordination warn;RED 实证竞态,控制组验证 release 后恢复。
+
+至此 3A 审计发现的全部问题(P0 22 项→二阶段清零、P1 4 项、P2 12 项、P3 精简、删除候选、C/D 语义决策)全部闭环,无遗留挂起。
+
 ## 未动(边界)
 
 C 类 R-11(MCP limit)/R-13(doctor --fix 锁)、D 类 R-12(lock 三解析器)、3C(doctor.Run 拆分、CLI case 提取)、3D(删除候选执行)、P2 组其余项(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块、session Import 吞错)——全部保留,见 REMAINING_ISSUES。

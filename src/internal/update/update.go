@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"hub/internal/gen"
 	"hub/internal/integration"
 	"hub/internal/manifest"
 	"hub/internal/root"
@@ -86,35 +87,15 @@ type PlanDocument struct {
 }
 
 // LockComponent is one component entry in generation.lock.json.
-type LockComponent struct {
-	ID          string `json:"id"`
-	Repo        string `json:"repo"`
-	Version     string `json:"version"`
-	Commit      string `json:"commit"`
-	GitTree     string `json:"git_tree,omitempty"`
-	License     string `json:"license,omitempty"`
-	Adapter     string `json:"adapter,omitempty"`
-	CachePath   string `json:"cache_path,omitempty"`
-	StagingPath string `json:"staging_path,omitempty"`
-	Files       int    `json:"files"`
-}
+// R-12: the lock document type lives in gen (single parser for all
+// consumers); update keeps aliases so its exported surface is unchanged.
+type LockComponent = gen.LockComponent
 
 // LockTest is one test result in generation.lock.json.
-type LockTest struct {
-	Name   string `json:"name"`
-	Result string `json:"result"` // PASS|FAIL|SKIP
-	Detail string `json:"detail,omitempty"`
-}
+type LockTest = gen.LockTest
 
 // GenerationLock is the generation.lock.json document written by stage/apply.
-type GenerationLock struct {
-	Generation string        `json:"generation"`
-	CreatedUTC string        `json:"created_utc"`
-	Activation string        `json:"activation"` // none|staged|active|rolled-back
-	Component  LockComponent `json:"component"`
-	Tests      []LockTest    `json:"tests"`
-	Notes      []string      `json:"notes,omitempty"`
-}
+type GenerationLock = gen.GenerationLock
 
 // HistoryEntry is one row in the update history.
 type HistoryEntry struct {
@@ -483,29 +464,12 @@ func ApprovalPath(r *root.Roots, id string) string {
 
 // WriteGenerationLock writes generation.lock.json into a staging dir.
 func WriteGenerationLock(dir string, gl *GenerationLock) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(gl, "", "  ")
-	if err != nil {
-		return err
-	}
-	// atomicio: unique temp name + fsync (3A D-15; the old fixed-name temp
-	// collided under concurrent writers and left recoverable garbage).
-	return atomicio.Write(filepath.Join(dir, "generation.lock.json"), append(raw, '\n'), atomicio.Options{Mode: 0o644})
+	return gen.WriteGenerationLock(dir, gl)
 }
 
 // ReadGenerationLock reads generation.lock.json from a dir.
 func ReadGenerationLock(dir string) (*GenerationLock, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "generation.lock.json"))
-	if err != nil {
-		return nil, err
-	}
-	var gl GenerationLock
-	if err := json.Unmarshal(raw, &gl); err != nil {
-		return nil, fmt.Errorf("parse generation.lock.json: %w", err)
-	}
-	return &gl, nil
+	return gen.ReadGenerationLock(dir)
 }
 
 // ListGenerations returns sorted generation dir names under staging.
