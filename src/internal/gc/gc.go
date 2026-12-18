@@ -12,8 +12,6 @@
 package gc
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -506,53 +504,4 @@ func verdict(rep *Report) string {
 		return "REPORT_ONLY"
 	}
 	return "SWEPT_TMP"
-}
-
-// TreeSHA hashes the file tree under root (path + content) so a caller can
-// prove "nothing was deleted" across a gc run. Excludes are relative subtrees.
-// The sum method is fixed and documented: sorted "relpath\x00sha256(content)\n"
-// lines fed into one sha256 (same discipline as the gate baselines).
-func TreeSHA(rootDir string, excludes ...string) (string, int, error) {
-	var rels []string
-	err := filepath.WalkDir(rootDir, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		rel, rerr := filepath.Rel(rootDir, p)
-		if rerr != nil {
-			return nil
-		}
-		for _, ex := range excludes {
-			if rel == ex || strings.HasPrefix(rel, ex+string(os.PathSeparator)) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-		if d.IsDir() {
-			return nil
-		}
-		rels = append(rels, rel)
-		return nil
-	})
-	if err != nil {
-		return "", 0, err
-	}
-	sort.Strings(rels)
-	h := sha256.New()
-	for _, rel := range rels {
-		f, oerr := os.Open(filepath.Join(rootDir, rel))
-		if oerr != nil {
-			return "", 0, oerr
-		}
-		ch := sha256.New()
-		_, cerr := io.Copy(ch, f)
-		f.Close()
-		if cerr != nil {
-			return "", 0, cerr
-		}
-		fmt.Fprintf(h, "%s\x00%s\n", rel, hex.EncodeToString(ch.Sum(nil)))
-	}
-	return hex.EncodeToString(h.Sum(nil)), len(rels), nil
 }

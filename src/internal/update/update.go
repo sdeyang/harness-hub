@@ -71,7 +71,6 @@ type PlanDocument struct {
 	CurrentVersion       string   `json:"current_version"`
 	CurrentCommit        string   `json:"current_commit"`
 	TargetVersion        string   `json:"target_version,omitempty"`
-	TargetCommit         string   `json:"target_commit,omitempty"`
 	Bump                 string   `json:"bump,omitempty"` // MAJOR|MINOR|PATCH|UNKNOWN
 	License              string   `json:"license"`
 	Adapter              string   `json:"adapter"`
@@ -88,17 +87,16 @@ type PlanDocument struct {
 
 // LockComponent is one component entry in generation.lock.json.
 type LockComponent struct {
-	ID            string `json:"id"`
-	Repo          string `json:"repo"`
-	Version       string `json:"version"`
-	Commit        string `json:"commit"`
-	GitTree       string `json:"git_tree,omitempty"`
-	ArchiveSHA256 string `json:"archive_sha256,omitempty"`
-	License       string `json:"license,omitempty"`
-	Adapter       string `json:"adapter,omitempty"`
-	CachePath     string `json:"cache_path,omitempty"`
-	StagingPath   string `json:"staging_path,omitempty"`
-	Files         int    `json:"files"`
+	ID          string `json:"id"`
+	Repo        string `json:"repo"`
+	Version     string `json:"version"`
+	Commit      string `json:"commit"`
+	GitTree     string `json:"git_tree,omitempty"`
+	License     string `json:"license,omitempty"`
+	Adapter     string `json:"adapter,omitempty"`
+	CachePath   string `json:"cache_path,omitempty"`
+	StagingPath string `json:"staging_path,omitempty"`
+	Files       int    `json:"files"`
 }
 
 // LockTest is one test result in generation.lock.json.
@@ -602,7 +600,6 @@ type ApprovalMarker struct {
 	ApprovedUTC string `json:"approved_utc"`
 	Approver    string `json:"approver"`
 	Scope       string `json:"scope"` // activate|stage-only
-	Signature   string `json:"signature,omitempty"`
 }
 
 // HasApproval checks whether a valid approval marker exists for a component.

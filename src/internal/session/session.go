@@ -563,7 +563,11 @@ func Import(r *root.Roots, fromDir string) (*Report, error) {
 				if _, err := os.Stat(manSrc); err == nil {
 					mb, _ := os.ReadFile(manSrc)
 					if mb != nil {
-						_ = os.WriteFile(strings.TrimSuffix(target, SealedExt)+ManifestExt, mb, 0o444)
+						if werr := os.WriteFile(strings.TrimSuffix(target, SealedExt)+ManifestExt, mb, 0o444); werr != nil {
+							// shard landed without its manifest: peers' export validation
+							// will skip it, so the failure must be loud (audit 3A P2-1)
+							rep.Notes = append(rep.Notes, "warn (manifest copy failed): "+key)
+						}
 					}
 				}
 				rep.ShardsCopied++

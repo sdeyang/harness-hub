@@ -1136,160 +1136,19 @@ func cmdSkills(rootFlag string, args []string) int {
 	}
 	switch args[0] {
 	case "list":
-		fs := flag.NewFlagSet("skills list", flag.ContinueOnError)
-		jsonOut := fs.Bool("json", false, "machine-readable output")
-		scopeF := fs.String("scope", "", "only this <machine>/<harness>/<agent> scope")
-		dups := fs.Bool("duplicates", false, "report skill names present in more than one scope")
-		if err := fs.Parse(args[1:]); err != nil {
-			return 1
-		}
-		if *dups {
-			groups, err := skillpipe.Duplicates(r)
-			if err != nil {
-				errExit(err)
-				return 1
-			}
-			if *jsonOut {
-				encodeJSON(map[string]any{"duplicates": groups, "count": len(groups)})
-				return 0
-			}
-			for _, g := range groups {
-				fmt.Printf("DUP %s in %s\n", g.Name, strings.Join(g.Scopes, " "))
-			}
-			fmt.Printf("duplicates=%d\n", len(groups))
-			return 0
-		}
-		infos, err := skillpipe.List(r)
-		if err != nil {
-			errExit(err)
-			return 1
-		}
-		if *scopeF != "" {
-			filtered := []skillpipe.SkillInfo{}
-			for _, s := range infos {
-				if s.Scope == *scopeF {
-					filtered = append(filtered, s)
-				}
-			}
-			infos = filtered
-		}
-		if *jsonOut {
-			encodeJSON(infos)
-			return 0
-		}
-		for _, s := range infos {
-			fmt.Printf("%-32s %-28s files=%-4d bytes=%-8d SKILL.md=%s\n", s.Scope, s.Name, s.Files, s.Bytes, s.SkillMDSha256)
-		}
-		fmt.Printf("skills=%d\n", len(infos))
-		return 0
+		return runSkillsList(r, args[1:])
+
 	case "import":
-		fs := flag.NewFlagSet("skills import", flag.ContinueOnError)
-		from := fs.String("from", "", "staging directory containing skill folders (skills-cli engine output)")
-		into := fs.String("into", "", "target scope <machine>/<harness>/<agent> (default: machine.toml hostname + hermes/default)")
-		dry := fs.Bool("dry-run", false, "collision check only, write nothing")
-		jsonOut := fs.Bool("json", false, "machine-readable output")
-		if err := fs.Parse(args[1:]); err != nil {
-			return 1
-		}
-		return runSkillImport(r, "skills import", *from, *into, *dry, *jsonOut)
+		return runSkillsImport(r, args[1:])
+
 	case "adopt":
-		fs := flag.NewFlagSet("skills adopt", flag.ContinueOnError)
-		from := fs.String("from", "", "source <machine>/<harness>/<agent>/<skill-name>; the name may be a category path (creative/foo) (required; not guessed)")
-		intoScope := fs.String("into", "", "target scope <machine>/<harness>/<agent> (required)")
-		check := fs.Bool("check", false, "read-only staleness check of .adopt.json records (ignore --from/--into)")
-		dry := fs.Bool("dry-run", false, "report only, write nothing")
-		jsonOut := fs.Bool("json", false, "machine-readable output")
-		if err := fs.Parse(args[1:]); err != nil {
-			return 1
-		}
-		sha8 := func(s string) string {
-			if len(s) > 8 {
-				return s[:8]
-			}
-			return s
-		}
-		if *check {
-			lines, err := skillpipe.AdoptCheck(r)
-			if err != nil {
-				errExit(err)
-				return 1
-			}
-			stale, missing := 0, 0
-			for _, l := range lines {
-				switch l.Status {
-				case "STALE":
-					stale++
-				case "MISSING":
-					missing++
-				}
-			}
-			if *jsonOut {
-				encodeJSON(map[string]any{"lines": lines, "adopt": len(lines), "stale": stale, "missing": missing})
-				return 0
-			}
-			for _, l := range lines {
-				switch l.Status {
-				case "STALE":
-					fmt.Printf("STALE %s %s recorded=%s now=%s\n", l.Name, l.FromScope, sha8(l.Recorded), sha8(l.Now))
-				case "MISSING":
-					fmt.Printf("MISSING %s %s\n", l.Name, l.FromScope)
-				default:
-					fmt.Printf("CURRENT %s\n", l.Name)
-				}
-			}
-			fmt.Printf("adopt=%d stale=%d missing=%d\n", len(lines), stale, missing)
-			return 0
-		}
-		if *from == "" || *intoScope == "" {
-			fmt.Fprintln(os.Stderr, "skills adopt: --from <machine>/<harness>/<agent>/<skill> and --into <machine>/<harness>/<agent> are required (use --check for the staleness report)")
-			return 1
-		}
-		segs := strings.Split(*from, "/")
-		if len(segs) < 4 {
-			fmt.Fprintf(os.Stderr, "skills adopt: --from must be <machine>/<harness>/<agent>/<skill>, got %q\n", *from)
-			return 1
-		}
-		fromScope := strings.Join(segs[:3], "/")
-		fromName := strings.Join(segs[3:], "/")
-		w := humanWriter(*jsonOut)
-		res, err := skillpipe.Adopt(r, fromScope, fromName, *intoScope, *dry, w)
-		if err != nil {
-			errExit(err)
-			return 1
-		}
-		if *jsonOut {
-			encodeJSON(res)
-		}
-		return 0
+		return runSkillsAdopt(r, args[1:])
+
 	case "verify":
-		fs := flag.NewFlagSet("skills verify", flag.ContinueOnError)
-		jsonOut := fs.Bool("json", false, "machine-readable output")
-		if err := fs.Parse(args[1:]); err != nil {
-			return 1
-		}
-		problems, err := skillpipe.Verify(r)
-		if err != nil {
-			errExit(err)
-			return 1
-		}
-		if *jsonOut {
-			encodeJSON(map[string]any{"problems": problems, "clean": len(problems) == 0})
-			if len(problems) > 0 {
-				return 1
-			}
-			return 0
-		}
-		if len(problems) == 0 {
-			fmt.Println("SKILLS_VERIFY_OK")
-			return 0
-		}
-		for _, p := range problems {
-			fmt.Fprintln(os.Stderr, "PROBLEM "+p)
-		}
-		fmt.Fprintf(os.Stderr, "SKILLS_VERIFY_FAIL %d\n", len(problems))
-		return 1
+		return runSkillsVerify(r, args[1:])
+
 	default:
-		return subNotImplemented("skills", args[0])
+		return runSkillsDefault(r, args)
 	}
 }
 
@@ -1656,4 +1515,169 @@ func cmdInternal(rootFlag string, args []string) int {
 	default:
 		return subNotImplemented("internal", args[0])
 	}
+}
+
+func runSkillsList(r *root.Roots, args []string) int {
+	fs := flag.NewFlagSet("skills list", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "machine-readable output")
+	scopeF := fs.String("scope", "", "only this <machine>/<harness>/<agent> scope")
+	dups := fs.Bool("duplicates", false, "report skill names present in more than one scope")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if *dups {
+		groups, err := skillpipe.Duplicates(r)
+		if err != nil {
+			errExit(err)
+			return 1
+		}
+		if *jsonOut {
+			encodeJSON(map[string]any{"duplicates": groups, "count": len(groups)})
+			return 0
+		}
+		for _, g := range groups {
+			fmt.Printf("DUP %s in %s\n", g.Name, strings.Join(g.Scopes, " "))
+		}
+		fmt.Printf("duplicates=%d\n", len(groups))
+		return 0
+	}
+	infos, err := skillpipe.List(r)
+	if err != nil {
+		errExit(err)
+		return 1
+	}
+	if *scopeF != "" {
+		filtered := []skillpipe.SkillInfo{}
+		for _, s := range infos {
+			if s.Scope == *scopeF {
+				filtered = append(filtered, s)
+			}
+		}
+		infos = filtered
+	}
+	if *jsonOut {
+		encodeJSON(infos)
+		return 0
+	}
+	for _, s := range infos {
+		fmt.Printf("%-32s %-28s files=%-4d bytes=%-8d SKILL.md=%s\n", s.Scope, s.Name, s.Files, s.Bytes, s.SkillMDSha256)
+	}
+	fmt.Printf("skills=%d\n", len(infos))
+	return 0
+}
+
+func runSkillsImport(r *root.Roots, args []string) int {
+	fs := flag.NewFlagSet("skills import", flag.ContinueOnError)
+	from := fs.String("from", "", "staging directory containing skill folders (skills-cli engine output)")
+	into := fs.String("into", "", "target scope <machine>/<harness>/<agent> (default: machine.toml hostname + hermes/default)")
+	dry := fs.Bool("dry-run", false, "collision check only, write nothing")
+	jsonOut := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	return runSkillImport(r, "skills import", *from, *into, *dry, *jsonOut)
+}
+
+func runSkillsAdopt(r *root.Roots, args []string) int {
+	fs := flag.NewFlagSet("skills adopt", flag.ContinueOnError)
+	from := fs.String("from", "", "source <machine>/<harness>/<agent>/<skill-name>; the name may be a category path (creative/foo) (required; not guessed)")
+	intoScope := fs.String("into", "", "target scope <machine>/<harness>/<agent> (required)")
+	check := fs.Bool("check", false, "read-only staleness check of .adopt.json records (ignore --from/--into)")
+	dry := fs.Bool("dry-run", false, "report only, write nothing")
+	jsonOut := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	sha8 := func(s string) string {
+		if len(s) > 8 {
+			return s[:8]
+		}
+		return s
+	}
+	if *check {
+		lines, err := skillpipe.AdoptCheck(r)
+		if err != nil {
+			errExit(err)
+			return 1
+		}
+		stale, missing := 0, 0
+		for _, l := range lines {
+			switch l.Status {
+			case "STALE":
+				stale++
+			case "MISSING":
+				missing++
+			}
+		}
+		if *jsonOut {
+			encodeJSON(map[string]any{"lines": lines, "adopt": len(lines), "stale": stale, "missing": missing})
+			return 0
+		}
+		for _, l := range lines {
+			switch l.Status {
+			case "STALE":
+				fmt.Printf("STALE %s %s recorded=%s now=%s\n", l.Name, l.FromScope, sha8(l.Recorded), sha8(l.Now))
+			case "MISSING":
+				fmt.Printf("MISSING %s %s\n", l.Name, l.FromScope)
+			default:
+				fmt.Printf("CURRENT %s\n", l.Name)
+			}
+		}
+		fmt.Printf("adopt=%d stale=%d missing=%d\n", len(lines), stale, missing)
+		return 0
+	}
+	if *from == "" || *intoScope == "" {
+		fmt.Fprintln(os.Stderr, "skills adopt: --from <machine>/<harness>/<agent>/<skill> and --into <machine>/<harness>/<agent> are required (use --check for the staleness report)")
+		return 1
+	}
+	segs := strings.Split(*from, "/")
+	if len(segs) < 4 {
+		fmt.Fprintf(os.Stderr, "skills adopt: --from must be <machine>/<harness>/<agent>/<skill>, got %q\n", *from)
+		return 1
+	}
+	fromScope := strings.Join(segs[:3], "/")
+	fromName := strings.Join(segs[3:], "/")
+	w := humanWriter(*jsonOut)
+	res, err := skillpipe.Adopt(r, fromScope, fromName, *intoScope, *dry, w)
+	if err != nil {
+		errExit(err)
+		return 1
+	}
+	if *jsonOut {
+		encodeJSON(res)
+	}
+	return 0
+}
+
+func runSkillsVerify(r *root.Roots, args []string) int {
+	fs := flag.NewFlagSet("skills verify", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "machine-readable output")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	problems, err := skillpipe.Verify(r)
+	if err != nil {
+		errExit(err)
+		return 1
+	}
+	if *jsonOut {
+		encodeJSON(map[string]any{"problems": problems, "clean": len(problems) == 0})
+		if len(problems) > 0 {
+			return 1
+		}
+		return 0
+	}
+	if len(problems) == 0 {
+		fmt.Println("SKILLS_VERIFY_OK")
+		return 0
+	}
+	for _, p := range problems {
+		fmt.Fprintln(os.Stderr, "PROBLEM "+p)
+	}
+	fmt.Fprintf(os.Stderr, "SKILLS_VERIFY_FAIL %d\n", len(problems))
+	return 1
+}
+
+func runSkillsDefault(r *root.Roots, args []string) int {
+	return subNotImplemented("skills", args[0])
 }

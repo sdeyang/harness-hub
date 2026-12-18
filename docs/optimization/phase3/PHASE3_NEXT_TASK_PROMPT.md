@@ -1,31 +1,11 @@
-# NEXT_TASK_PROMPT — PHASE 3C:复杂度治理(doctor.Run 拆分 + CLI case 提取)
+# NEXT_TASK_PROMPT — 第三阶段完结,遗留排期
 
-前置状态(2026-12-18,3B 完成):
-- HEAD 见 git log;P1 四项已修(8a54c91),3B 七项已修(b3de95f);全量 31 包绿、17 包 race 干净、doctor 27PASS+2WARN、gc gate 16 断言、rc 基线零移位。
-- 3A 全部证据在 docs/optimization/phase3/;PHASE3_FIX_REPORT.md / PHASE3_TEST_REPORT.md 已闭环。
+**状态(2026-12-18):3A/3B/3C/3D 全部完成。** 3C:69f2f04(doctor 拆分)/5bc91ef(CLI case 提取)/c268e6d(P2 两项);3D:2c14c20(删除候选)。终验:全量 31 包零失败、改动包 -race 干净、真实根 doctor 27PASS+2WARN rc=1、gc gate 形状、rc 基线零移位。
 
-## 3C 唯一目标(需用户授权后执行)
+## 剩余排期(需用户授权,按价值排序)
 
-1. **R-05 doctor.Run 按检查域分文件**(320 行/77 分支/29 检查):
-   - 先写「检查名+级别+顺序」快照特征测试(27 PASS+2 WARN 基线逐条钉死,含文案);RED 即基线移位,停止并报告。
-   - 检查项按域拆到 doctor_p*.go 注册表(每项 5-15 行),Run 仅顺序调度;检查名、顺序、文案、rc 语义逐字不变。
-   - 拆 3-4 个提交,每段全量回归。
-2. **R-08 CLI 平铺 switch 按 case 提取** run<Sub>(r, fs):cmdCAS/cmdSession/cmdBundle/cmdSkills;分发器只留路由;flagscan 解析层不动;rc 基线 39 入口 TestRcBaseline 全程钉死。
-3. **顺带 P2**(仅此两项,不扩面):doctor.go:118 死代码守卫修正(杂散目录 WARN 语义,先写 RED);session Import 正常路径 manifest `_ =` 显式化(session.go:545)。
+1. **P2 可靠性批**(3E 候选):export 三 exec 零超时零 context(213/410/430,挂起=命令永久挂起);cas Put 固定名 `.tmp-<sha>` O_EXCL 并发失败+崩溃残留永久堵 Put(147-151);cas 尺寸门在读后才查(99-105,实测 1.2 GiB 分配);integration compDir=="" 读进程 CWD(plan.go:148-152);conflict Find 吞 WalkDir 错(294-296);project Archive 全文入内存(451/475);project Adopt 搬运 .git 含 hooks(227-262/344);skillpipe Import/Adopt 孪生块提取(compareSkillTrees/writeSkillFile,403-434 vs 741-761、439-476 vs 798-823)。
+2. **语义决策(等拍板)**:R-11 MCP 三工具 limit 语义统一(C 类,改 MCP 行为面);R-12 generation.lock 三解析器归 gen(D 类,锁语义);R-13 doctor --fix 与 update 加锁互斥(C 类,新阻塞面)。
+3. 判保留 7 项删除候选:维持不动(理由见 PHASE3_DELETION_CANDIDATES.md)。
 
-## 禁碰
-
-- C 类语义决策:R-11(MCP limit 三样)、R-13(doctor --fix 加锁)——等用户单独拍板。
-- D 类:R-12(generation.lock 三解析器归 gen)。
-- 3D 删除候选(7 项,证明链已备好)属下一阶段。
-- P2 组其余(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块)属 3D+ 排期,3C 不扩面。
-
-## 纪律(与 3B 相同)
-
-特征测试先行;不改 CLI/MCP/rc/输出格式/数据格式/安全策略;不新增依赖/包;每提案独立提交;批末全量+race+真实根 doctor/gc/rc 三探针;源码变更同轮 hub-publish-public.sh;完成即停止等待验收,禁自行进入 3D。
-
-## 已知风险与禁忌
-
-- doctor 检查序快照测试必须先于任何拆分提交;若真实根基线与快照不一致(主机侧漂移),停止报告,不在 3C 内调和。
-- 双机同步:提交经 hook 推 origin;主机侧并发改动先 fetch 对齐,禁 reset --hard/force push。
-- hub-sync-audit cron 自动补提交:改动即时提交,不留半成品过夜。
+纪律沿用:RED→GREEN、特征测试先行、rc/doctor/gc/tools 基线零移位、独立提交、发布脚本同轮、完成即停止。

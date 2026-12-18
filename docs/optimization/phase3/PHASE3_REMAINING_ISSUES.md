@@ -18,7 +18,7 @@ session Import 正常路径 manifest `_ =`(545)/ List 吞遍历错(294);cas Put 
 
 CLI 解析多策略并存(4 套,分工文档化即可)、cmdCAS/cmdSkills 平铺、sha8 注释漂移(cli.go:148)、cmdReindex 第二 domain 校验器(865)、MCP limit 三样(226/389/403)、update.atomicSwitch 纯委托壳(710)、gc.TreeSHA 死 API(512)、5 个单调用者壳(root 三访问器/okText/short/dirExists/hexSHA)、history-WARN 后缀 4 处、Rollback 拒绝记录 4×6 行、hashx Hex 未收口 9 站、gitcmd 漏网 11 站、update tmp+rename 2 站、OverlayDir 双实现、generation.lock 三解析器、禁入清单三处编码、kbindex 双 runner、sqlQuote/sqlStr 分叉(风险 D)。
 
-## D. 删除候选(7 项,证明链在 PHASE3_DELETION_CANDIDATES.md,3D 执行)
+## D. 删除候选(7 项,✅ 3D 已执行 2c14c20;判保留 7 项维持)
 
 okText、codeInternalError、rpcError.Data、PlanDocument.TargetCommit、LockComponent.ArchiveSHA256、ApprovalMarker.Signature → 删;gc.TreeSHA → 移入 gc_test.go。判保留:ClientInfo.Title、Entry.Children、SweepOrphanLinkTemp、RemoveStale、skillpipe 遗留根、协议版本列表、hasWindowsDrive。
 

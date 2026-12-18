@@ -29,6 +29,17 @@
 
 过程记录:R-01 首轮 import 批处理误把 read_file 行号前缀写回 8 个文件 → `git checkout` 回滚,全程改用 patch 工具重做,构建恢复后 24 项补丁全过。
 
+## 3C 复杂度治理(提交 69f2f04 / 5bc91ef / c268e6d,用户「你自己判断继续」授权)
+
+- **R-05**:doctor.Run 320 行拆为 coreChecks/configChecks/hygieneChecks/knowledgeChecks(doctor_checks.go),Run 变调度器;域三连从 Go map 随机序钉为固定序(外部中性,注释说明);batch9 快照钉死 26 检查 name+status+顺序。
+- **R-08**:cmdCAS/cmdSession/cmdBundle/cmdSkills 22 个 case 体提取为 run<Family><Sub>;default 传完整 args(首轮 args[0] 索引移位被 TestRcBaseline 当场抓获并修复)。
+- **P2-1**:session.Import 正常路径 manifest 写失败进 rep.Notes(RED:TestImportManifestWriteFailureNoted)。
+- **P2-A3**:doctor 杂散目录死守卫修正 existsDir→existsAny(RED:TestStrayProjectsDirIgnored,audit 03 D6 就此闭环)。
+
+## 3D 删除候选执行(提交 2c14c20)
+
+删 mcp.codeInternalError、rpcError.Data、update.TargetCommit/ArchiveSHA256/Signature(全 omitempty 从未赋值,线上文件零出现,JSON 兼容零影响);gc.TreeSHA 移入 gc_test.go。okText/short/dirExists/SysRoot 族/hexSHA 已在 3B 删。判保留 7 项(SweepOrphanLinkTemp/RemoveStale/ClientInfo.Title/Entry.Children/skillpipe 遗留根/协议版本列表/hasWindowsDrive)维持不动。
+
 ## 未动(边界)
 
 C 类 R-11(MCP limit)/R-13(doctor --fix 锁)、D 类 R-12(lock 三解析器)、3C(doctor.Run 拆分、CLI case 提取)、3D(删除候选执行)、P2 组其余项(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块、session Import 吞错)——全部保留,见 REMAINING_ISSUES。

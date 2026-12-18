@@ -23,6 +23,12 @@
 - 真实根 `gc --json`:F5 gate 16 断言全过(含 cas 键集、deleted==swept、keep==2、protected≥5、actions==5)
 - rc 基线探针:`--version`=3、裸 `cas`=3、`doctor --jsonx`=1(文案逐字)
 
+## 3C/3D 终验(本次实测)
+
+- 3C:全量 31 包零失败;doctor/cli/session -race 干净;真实根 doctor 27PASS+2WARN+0FAIL rc=1
+- 3D:全量 31 包零失败;gc/mcp/update -race 干净;真实根 doctor 27PASS+2WARN、gc gate 形状断言、rc 探针(--version=3/裸cas=3/--jsonx=1)全零移位
+- 新增测试:TestCheckSequenceSnapshot(26 检查快照)、TestStrayProjectsDirIgnored、TestImportManifestWriteFailureNoted
+
 ## 提交
 
 - `8a54c91` P1 专项(已推 origin,公开仓 dde2d6c)
