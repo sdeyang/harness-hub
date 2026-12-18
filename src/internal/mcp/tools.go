@@ -179,10 +179,6 @@ func okJSON(v any) Result {
 	return Result{Text: string(b)}
 }
 
-func okText(format string, a ...any) Result {
-	return Result{Text: fmt.Sprintf(format, a...)}
-}
-
 func reject(format string, a ...any) Result {
 	return Result{Text: "REJECT: " + fmt.Sprintf(format, a...), IsError: true}
 }

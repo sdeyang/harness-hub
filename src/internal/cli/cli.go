@@ -145,8 +145,9 @@ func encodeJSONE(v any) error {
 	return enc.Encode(v)
 }
 
-// trunc shortens s to n chars, "-" when empty (audit 04 C11: short()/sha8()
-// merges; callers keep their own n).
+// trunc shortens s to n chars, "-" when empty. short() was merged here
+// (3B); sha8 stays a deliberate sibling: it maps "" to "" for compact log
+// columns, trunc maps "" to "-".
 func trunc(s string, n int) string {
 	if s == "" {
 		return "-"

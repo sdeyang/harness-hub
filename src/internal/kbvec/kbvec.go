@@ -14,7 +14,6 @@ package kbvec
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"hub/internal/hashx"
 	"hub/internal/kbindex"
 	"hub/internal/root"
 	"hub/internal/version"
@@ -63,7 +63,8 @@ func runSQL(db string, sql string, args ...string) (string, error) {
 	return kbindex.RunSQL(db, sql, args...)
 }
 
-func sqlStr(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// sqlStr delegates to the single SQL literal renderer (audit 3A D-33).
+func sqlStr(s string) string { return kbindex.SQLQuote(s) }
 
 // Chunk splits a document into paragraph-accumulated chunks of at most
 // maxChunkChars characters; oversized paragraphs are hard-split on rune
@@ -113,15 +114,13 @@ type chunkRow struct {
 }
 
 func makeChunkRow(path, domain string, seq int, text string) chunkRow {
-	h := sha256.Sum256([]byte(text))
-	id := sha256.Sum256([]byte(path + "\x00" + strconv.Itoa(seq) + "\x00" + text))
 	return chunkRow{
-		id:     hex.EncodeToString(id[:]),
+		id:     hashx.Hex([]byte(path + "\x00" + strconv.Itoa(seq) + "\x00" + text)),
 		path:   path,
 		domain: domain,
 		seq:    seq,
 		text:   text,
-		sha:    hex.EncodeToString(h[:]),
+		sha:    hashx.Hex([]byte(text)),
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hub/internal/gen"
+	"hub/internal/gitcmd"
 	"hub/internal/integration"
 	"hub/internal/manifest"
 	"hub/internal/root"
@@ -489,7 +490,7 @@ func joinNotes(notes []string) string {
 // by the step-14 smoke test. Documented, not faked.
 func preflight(r *root.Roots) []string {
 	var notes []string
-	if err := exec.Command("git", "-C", r.Sys, "rev-parse", "--git-dir").Run(); err != nil {
+	if _, err := gitcmd.Run(r.Sys, "rev-parse", "--git-dir"); err != nil {
 		notes = append(notes, "preflight: hub system domain is not a git repository")
 	}
 	var st syscall.Statfs_t
@@ -603,7 +604,7 @@ func replayAdapter(r *root.Roots, id, commit string) string {
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	overlay := filepath.Join(r.Sys, "var", "integrations", "overlay", id+"-"+short)
+	overlay := integration.OverlayDir(r, id, short) // single layout definition (audit 3A D-06)
 	if st, err := os.Stat(overlay); err == nil && st.IsDir() {
 		return fmt.Sprintf("adapter replay: prebuilt overlay found at %s (commit-matched); promoted generation ships the staged clone", overlay)
 	}

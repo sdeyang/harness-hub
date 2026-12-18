@@ -527,7 +527,7 @@ func cmdConflict(rootFlag string, args []string) int {
 		} else {
 			for _, f := range rep.Docs {
 				fmt.Printf("%-9s %s base=%s values=%d machines=%s\n",
-					f.Verdict, f.Path, short(f.BaseSHA), len(f.Values), strings.Join(f.Machines, ","))
+					f.Verdict, f.Path, trunc(f.BaseSHA, 12), len(f.Values), strings.Join(f.Machines, ","))
 				fmt.Printf("          action: %s\n", f.Action)
 			}
 			fmt.Printf("RESULT conflicts=%d changed=%d clean=%d\n", rep.Conflicts, rep.Changed, rep.Clean)
@@ -669,4 +669,3 @@ func cmdSync(rootFlag string, args []string) int {
 }
 
 // short delegates to trunc (audit 04 C11; 12-char window preserved).
-func short(s string) string { return trunc(s, 12) }

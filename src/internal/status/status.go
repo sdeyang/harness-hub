@@ -9,9 +9,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"hub/internal/gitcmd"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 
 	"hub/internal/doctor"
@@ -58,13 +59,12 @@ type Summary struct {
 
 // porcelainCount counts `git status --porcelain` entries.
 func porcelainCount(repo string) int {
-	cmd := exec.Command("git", "-C", repo, "status", "--porcelain")
-	b, err := cmd.Output()
+	b, err := gitcmd.Run(repo, "status", "--porcelain")
 	if err != nil {
 		return -1
 	}
 	n := 0
-	for _, l := range strings.Split(string(b), "\n") {
+	for _, l := range strings.Split(b, "\n") {
 		if strings.TrimSpace(l) != "" {
 			n++
 		}

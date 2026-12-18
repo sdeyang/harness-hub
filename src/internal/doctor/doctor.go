@@ -7,9 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"hub/internal/gitcmd"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -222,8 +223,8 @@ func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 
 	// project.toml must not be tracked; repo/.hub must be ignored
 	for _, repoRoot := range []string{r.Sys, r.Shared} {
-		if b, err := exec.Command("git", "-C", repoRoot, "ls-files").Output(); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if b, err := gitcmd.Run(repoRoot, "ls-files"); err == nil {
+			for _, line := range strings.Split(b, "\n") {
 				if line == "" {
 					continue
 				}
@@ -239,10 +240,10 @@ func Run(r *root.Roots, fix, jsonOut bool, out io.Writer) int {
 			if !existsDir(filepath.Join(repo, ".git")) {
 				continue
 			}
-			if b, err := exec.Command("git", "-C", repo, "ls-files").Output(); err == nil && strings.Contains(string(b), "project.toml") {
+			if b, err := gitcmd.Run(repo, "ls-files"); err == nil && strings.Contains(b, "project.toml") {
 				rep.add("git-tracking", "warn", "warn", e.Name()+"/repo tracks project.toml (must stay outside git)")
 			}
-			if err := exec.Command("git", "-C", repo, "check-ignore", "-q", ".hub").Run(); err != nil {
+			if _, err := gitcmd.Run(repo, "check-ignore", "-q", ".hub"); err != nil {
 				rep.add("git-tracking", "warn", "warn", e.Name()+"/repo does not ignore .hub/")
 			}
 		}

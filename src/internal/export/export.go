@@ -15,6 +15,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"hub/internal/gitcmd"
 	"hub/internal/hashx"
 	"io"
 	"os"
@@ -210,11 +211,11 @@ func resolveOut(r *root.Roots, out string, now time.Time) (string, error) {
 }
 
 func gitHead(dir string) string {
-	b, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	b, err := gitcmd.Run(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return "UNKNOWN"
 	}
-	return strings.TrimSpace(string(b))
+	return b
 }
 
 // copyDocs snapshots hub/docs into the package.
@@ -652,7 +653,7 @@ func spotCheck(pkg string, entries []tarEntry) ([]SpotCheck, error) {
 		}
 		out = append(out, SpotCheck{
 			Name:   hdr.Name,
-			SHA256: hexSHA(got),
+			SHA256: hashx.Hex(got),
 			Bytes:  int64(len(got)),
 			Match:  string(got) == string(src),
 		})
@@ -663,8 +664,6 @@ func spotCheck(pkg string, entries []tarEntry) ([]SpotCheck, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
-
-func hexSHA(b []byte) string { return hashx.Hex(b) }
 
 func fileSHA(p string) (string, int64, error) { return hashx.File(p) }
 

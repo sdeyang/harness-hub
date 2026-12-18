@@ -1,8 +1,9 @@
-# PHASE3_REMAINING_ISSUES — 第三阶段未处理问题(截至 3A 完成)
+# PHASE3_REMAINING_ISSUES — 第三阶段未处理问题(截至 3B 完成)
 
-等级:P0=数据安全 / P1=正确性 / P2=可靠性 / P3=可维护性。3A 只读,以下全部未修。
+等级:P0=数据安全 / P1=正确性 / P2=可靠性 / P3=可维护性。
+**2026-12-18 更新:P1 组四项已修复(提交 8a54c91,RED→GREEN 见 FIX_REPORT);3B A 类七项已完成(提交 b3de95f)。以下保留 3A 原始记录。**
 
-## A. 新发现 P1(4 项,父代理已逐条探针复现,修复属 D 类须授权)
+## A. 新发现 P1(4 项,已修复 ✅ 8a54c91,父代理逐条探针复现,修复属 D 类须授权)
 
 1. **session.Seal 编号复用销毁封存数据**(session.go:190-203):编号=已封存文件数+1;存在编号空洞时(如分片被清理)`os.Rename` 静默覆盖既有 0444 分片,内容销毁(父探针:victim 分片 ev1 丢失,内容=新事件);随后 manifest 侧车 0444 EACCES → Seal rc=1 不可重跑,分片带上一代 manifest → 对端永久拒收(sha 不符)。
 2. **Append×Seal 无共享锁**(Append flock 在 139-142,Seal 176-203 不参与):在途 Append 的 fd 跟随 inode,事件写进已封存分片 → manifest sha 与文件不符 → 该机器事件对对端永久不可达。(代码读证:Seal 全程无 flock;Append 只 flock open 分片)
@@ -13,7 +14,7 @@
 
 session Import 正常路径 manifest `_ =`(545)/ List 吞遍历错(294);cas Put 固定 temp 并发失败+永久阻塞(147-151)/ 尺寸门在读后(99-105,实测 1.2 GiB 分配);export 三 exec 零超时零 context(213/410/430);integration compDir=="" 读进程 CWD(plan.go:148-152,实测计数 15);conflict Find 吞 WalkDir 错(294-296);project Archive 全文入内存(451/475)/ Adopt 原样搬运 .git 含 hooks(227-262/344);skillpipe Import/Adopt 孪生块未提取(403-434 vs 741-761、439-476 vs 798-823);doctor.Run 320 行零测试粒度(60);doctor --fix 与 update 无锁互斥(78/190/211,实测写路径不重叠);doctor.go:118 死代码守卫(audit 03 D6 carryover,`&&` 恒假,杂散目录误 WARN)。
 
-## C. P3 清单(约 15 项)
+## C. P3 清单(约 15 项;R-01/02/03/04/07/09/23 已在 3B 完成 ✅ b3de95f)
 
 CLI 解析多策略并存(4 套,分工文档化即可)、cmdCAS/cmdSkills 平铺、sha8 注释漂移(cli.go:148)、cmdReindex 第二 domain 校验器(865)、MCP limit 三样(226/389/403)、update.atomicSwitch 纯委托壳(710)、gc.TreeSHA 死 API(512)、5 个单调用者壳(root 三访问器/okText/short/dirExists/hexSHA)、history-WARN 后缀 4 处、Rollback 拒绝记录 4×6 行、hashx Hex 未收口 9 站、gitcmd 漏网 11 站、update tmp+rename 2 站、OverlayDir 双实现、generation.lock 三解析器、禁入清单三处编码、kbindex 双 runner、sqlQuote/sqlStr 分叉(风险 D)。
 

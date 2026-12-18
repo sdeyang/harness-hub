@@ -1,14 +1,13 @@
 package mcp
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"hub/internal/atomicio"
 	"hub/internal/domain"
+	"hub/internal/hashx"
 )
 
 // sharedWrite is the hub_shared_write implementation. It reuses the exact
@@ -40,8 +39,7 @@ func (s *Server) sharedWrite(kind, path, content string) Result {
 	if err != nil {
 		return failResult(err)
 	}
-	sum := sha256.Sum256(data)
-	sha := hex.EncodeToString(sum[:])
+	sha := hashx.Hex(data)
 
 	if err := atomicio.Write(abs, data, atomicio.Options{
 		BackupDir: filepath.Join(s.Roots.Sys, "var", "backup"),
@@ -54,8 +52,7 @@ func (s *Server) sharedWrite(kind, path, content string) Result {
 	if err != nil {
 		return failResult(fmt.Errorf("post-write read-back failed: %w", err))
 	}
-	backSum := sha256.Sum256(back)
-	if hex.EncodeToString(backSum[:]) != sha {
+	if hashx.Hex(back) != sha {
 		return failResult(fmt.Errorf("post-write verification failed for %s", abs))
 	}
 	res := okJSON(map[string]any{"sha256": sha, "bytes": len(data), "path": rel})

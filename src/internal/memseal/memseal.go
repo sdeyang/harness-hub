@@ -7,8 +7,6 @@
 package memseal
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"hub/internal/atomicio"
+	"hub/internal/hashx"
 	"hub/internal/kbindex"
 	"hub/internal/root"
 )
@@ -48,8 +47,7 @@ func rootDigest(entries []Entry) string {
 		lines = append(lines, fmt.Sprintf("%s:%s:%d", e.Path, e.SHA256, e.Size))
 	}
 	sort.Strings(lines)
-	h := sha256.Sum256([]byte(strings.Join(lines, "\n")))
-	return hex.EncodeToString(h[:])
+	return hashx.Hex([]byte(strings.Join(lines, "\n")))
 }
 
 func toEntries(mem []kbindex.MemoryEntry) []Entry {

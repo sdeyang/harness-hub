@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hub/internal/hashx"
 	"hub/internal/root"
 )
 
@@ -86,7 +87,12 @@ func sqlite3(db string, args ...string) (string, error) {
 }
 
 // sqlQuote renders s as a single-quote SQL string literal.
-func sqlQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// SQLQuote renders s as an SQL single-quoted string literal (doubled ' is
+// the only injection defense on the sqlite3 CLI path; single implementation
+// shared with kbvec — audit 3A D-33).
+func SQLQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+func sqlQuote(s string) string { return SQLQuote(s) }
 
 // ftsQuery renders q as a safe FTS5 phrase (double quotes doubled) wrapped in
 // an SQL single-quoted string literal: MATCH needs a string, not an identifier.
@@ -146,7 +152,7 @@ func walkSource(rootDir, domain, base string) ([]fileRow, error) {
 		if err != nil {
 			return nil
 		}
-		sum := sha256.Sum256(b)
+		sum := hashx.Hex(b)
 		rel, err := filepath.Rel(rootDir, p)
 		if err != nil {
 			return nil
@@ -157,7 +163,7 @@ func walkSource(rootDir, domain, base string) ([]fileRow, error) {
 			abs:    p,
 			mtime:  st.ModTime().Unix(),
 			size:   st.Size(),
-			sha:    hex.EncodeToString(sum[:]),
+			sha:    sum,
 		})
 		return nil
 	})

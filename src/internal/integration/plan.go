@@ -187,7 +187,7 @@ func basicMemoryPreconditions(r *root.Roots, c manifest.Component) []Precheck {
 	add("markdown-ssot-in-shared", ssotOK, ssotDetail)
 
 	home, _ := os.UserHomeDir()
-	add("no-second-ssot-in-home", home == "" || !dirExists(filepath.Join(home, ".basic-memory")), filepath.Join(home, ".basic-memory"))
+	add("no-second-ssot-in-home", home == "" || !root.ExistsDir(filepath.Join(home, ".basic-memory")), filepath.Join(home, ".basic-memory"))
 	return pre
 }
 
@@ -195,9 +195,6 @@ func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
 }
-
-// dirExists delegates to root (audit 07 B7).
-func dirExists(p string) bool { return root.ExistsDir(p) }
 
 // superpowersSteps renders the Hermes plugin activation sequence.
 func superpowersSteps(r *root.Roots, c manifest.Component, overlay string) []Step {

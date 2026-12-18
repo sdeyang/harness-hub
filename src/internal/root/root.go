@@ -110,15 +110,6 @@ func ResolveRoot(flagRoot string) (*Roots, error) {
 	}, nil
 }
 
-// SysRoot returns the system domain root.
-func (r *Roots) SysRoot() string { return r.Sys }
-
-// SharedRoot returns the shared domain root.
-func (r *Roots) SharedRoot() string { return r.Shared }
-
-// ProjectsRoot returns the projects domain root.
-func (r *Roots) ProjectsRoot() string { return r.Projects }
-
 // ProjectRoot returns projects/<name>.
 func (r *Roots) ProjectRoot(name string) (string, error) {
 	if err := ValidateName(name); err != nil {

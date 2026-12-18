@@ -17,8 +17,6 @@
 package skillpipe
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hub/internal/hashx"
@@ -287,8 +285,7 @@ func skillInfo(dir, name string, sc Scope, relPath, scope string) (SkillInfo, er
 	}
 	sha := ""
 	if md, err := os.ReadFile(filepath.Join(dir, "SKILL.md")); err == nil {
-		h := sha256.Sum256(md)
-		sha = hex.EncodeToString(h[:])
+		sha = hashx.Hex(md)
 	}
 	return SkillInfo{
 		Name: name, Machine: sc.Machine, Harness: sc.Harness, Agent: sc.Agent,

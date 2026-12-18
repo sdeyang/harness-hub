@@ -1,13 +1,13 @@
 package mcp
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"hub/internal/hashx"
 )
 
 // AuditRecord is one line of hub/var/log/mcp-audit.jsonl. It is machine-local
@@ -30,8 +30,7 @@ func argsHash(args map[string]any) string {
 	if err != nil {
 		b = []byte(fmt.Sprintf("%q", fmt.Sprint(args)))
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return hashx.Hex(b)
 }
 
 // clientTag renders clientInfo as "name/version" (missing parts omitted).

@@ -6,11 +6,10 @@ package project
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hub/internal/gitcmd"
+	"hub/internal/hashx"
 	"io"
 	"io/fs"
 	"os"
@@ -476,8 +475,7 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.Sum256(raw)
-	sha := hex.EncodeToString(h[:])
+	sha := hashx.Hex(raw)
 	if err := os.WriteFile(archive+".sha256", []byte(sha+"  "+filepath.Base(archive)+"\n"), 0o600); err != nil {
 		return nil, err
 	}

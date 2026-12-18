@@ -19,6 +19,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"hub/internal/atomicio"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -490,11 +492,9 @@ func WriteGenerationLock(dir string, gl *GenerationLock) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".generation.lock.json.tmp")
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, "generation.lock.json"))
+	// atomicio: unique temp name + fsync (3A D-15; the old fixed-name temp
+	// collided under concurrent writers and left recoverable garbage).
+	return atomicio.Write(filepath.Join(dir, "generation.lock.json"), append(raw, '\n'), atomicio.Options{Mode: 0o644})
 }
 
 // ReadGenerationLock reads generation.lock.json from a dir.
@@ -570,11 +570,7 @@ func AppendHistory(r *root.Roots, entry HistoryEntry) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicio.Write(path, append(raw, '\n'), atomicio.Options{Mode: 0o600})
 }
 
 // ReadHistory reads the update history.
