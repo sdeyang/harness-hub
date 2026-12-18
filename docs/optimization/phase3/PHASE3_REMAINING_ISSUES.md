@@ -10,7 +10,7 @@
 3. **`hub gc` panic(cas 目录垃圾名)**(cas.go:83-85 BlobPath `sha[:2]` 无输入门 + cas.go:375 GC 收集任意文件名 + gc.go:274 消费):`touch shared/data/cas/ab/x && hub gc` → `panic: slice bounds out of range [:2] with length 1`(父探针实测 rc=2 panic)。shared 是 Syncthing 同步行,垃圾名可由对端投递。
 4. **conflict.Scan 本机删除不可见**(conflict.go:236-251):本地哈希为空即整侧丢弃;父探针:record 后删除文件 → scan 报 **verdict=CLEAN, action=none**(单机场景,比片段的 CHANGED 更糟),删除完全隐形,同步将静默传播删除。
 
-## B. 新发现 P2(12 项,明细与位置见 PHASE3_PACKAGE_REVIEW.md §0 表 + 热点表)
+## B. 新发现 P2(12 项,明细与位置见 PHASE3_PACKAGE_REVIEW.md §0 表 + 热点表)—— ✅ 3E 已修 7 项(cc5639e);P2-9 Adopt .git 挂起待授权(外部行为变更);其余为 P3 级观察项
 
 session Import 正常路径 manifest `_ =`(545)/ List 吞遍历错(294);cas Put 固定 temp 并发失败+永久阻塞(147-151)/ 尺寸门在读后(99-105,实测 1.2 GiB 分配);export 三 exec 零超时零 context(213/410/430);integration compDir=="" 读进程 CWD(plan.go:148-152,实测计数 15);conflict Find 吞 WalkDir 错(294-296);project Archive 全文入内存(451/475)/ Adopt 原样搬运 .git 含 hooks(227-262/344);skillpipe Import/Adopt 孪生块未提取(403-434 vs 741-761、439-476 vs 798-823);doctor.Run 320 行零测试粒度(60);doctor --fix 与 update 无锁互斥(78/190/211,实测写路径不重叠);doctor.go:118 死代码守卫(audit 03 D6 carryover,`&&` 恒假,杂散目录误 WARN)。
 

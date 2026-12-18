@@ -102,6 +102,11 @@ func HashBytes(b []byte) string { return hashx.Hex(b) }
 // content is rejected unless it hashes to exactly that value: a blob is never
 // stored under a hash it does not match.
 func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int64, existed bool, err error) {
+	// size gate BEFORE the read: a multi-gigabyte file must never be
+	// slurped into memory just to be rejected (audit 3A P2-4).
+	if st, serr := os.Stat(fromPath); serr == nil && st.Size() > maxBlobSize {
+		return "", 0, false, fmt.Errorf("blob too large (%d bytes)", st.Size())
+	}
 	data, err := os.ReadFile(fromPath)
 	if err != nil {
 		return "", 0, false, err
@@ -150,10 +155,20 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 		// Verify/GC walks, which have no dot-file filter. Replicate the
 		// durability discipline inline: O_EXCL temp -> write -> fsync ->
 		// verify -> rename -> fsync dir.
-		tmp := filepath.Join(filepath.Dir(target), ".tmp-"+sha)
-		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o444)
-		if err != nil {
-			return sha, size, false, err
+		// unique temp name (audit 3A P2-3): the old fixed ".tmp-<sha>" with
+		// O_EXCL made concurrent Puts of the same blob fail (23/24) and a
+		// crash leftover blocked that blob's Put forever. The ".tmp-" prefix
+		// keeps Verify/GC walks skipping it.
+		tf, terr := os.CreateTemp(filepath.Dir(target), ".tmp-"+sha[:8]+"-*")
+		if terr != nil {
+			return sha, size, false, terr
+		}
+		tmp := tf.Name()
+		f := tf
+		if cerr := f.Chmod(0o444); cerr != nil {
+			f.Close()
+			os.Remove(tmp)
+			return sha, size, false, cerr
 		}
 		if _, err := f.Write(data); err != nil {
 			f.Close()

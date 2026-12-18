@@ -40,6 +40,11 @@
 
 删 mcp.codeInternalError、rpcError.Data、update.TargetCommit/ArchiveSHA256/Signature(全 omitempty 从未赋值,线上文件零出现,JSON 兼容零影响);gc.TreeSHA 移入 gc_test.go。okText/short/dirExists/SysRoot 族/hexSHA 已在 3B 删。判保留 7 项(SweepOrphanLinkTemp/RemoveStale/ClientInfo.Title/Entry.Children/skillpipe 遗留根/协议版本列表/hasWindowsDrive)维持不动。
 
+## 3E P2 可靠性批(提交 cc5639e,用户「进行下一步」授权)
+
+七项 RED→GREEN:export 三 exec 超时(30s/15m/45m);cas Put 尺寸门前置(stat)+temp 唯一名(os.CreateTemp,batch10 并发 8 路+崩溃残留测试);integration compDir 空不再读进程 CWD(batch10 诱饵 CWD 测试);conflict Find 吞错转 partial-scan 上报;project Archive 流式(io.Copy + hashx.File);skillpipe 孪生块提取 compareSkillTrees/writeSkillTree(36 测试零改动)。
+**挂起待授权**:P2-9 project Adopt 搬运 .git(remote URL/hooks 入共享树)——既有测试钉住 .git 复制,修复=外部行为变更(adopt 后 repo 无 git、doctor project-repo WARN),按任务书「改变外部行为须单独列出」等拍板。
+
 ## 未动(边界)
 
 C 类 R-11(MCP limit)/R-13(doctor --fix 锁)、D 类 R-12(lock 三解析器)、3C(doctor.Run 拆分、CLI case 提取)、3D(删除候选执行)、P2 组其余项(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块、session Import 吞错)——全部保留,见 REMAINING_ISSUES。

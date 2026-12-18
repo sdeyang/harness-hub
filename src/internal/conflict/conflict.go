@@ -305,9 +305,13 @@ func Scan(r *root.Roots) (*ScanReport, error) {
 // only: the files are never renamed or deleted here.
 func Find(r *root.Roots) ([]ConflictFile, error) {
 	out := []ConflictFile{}
+	var walkErrs []string
 	for _, base := range []string{r.Shared, r.Projects} {
 		filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
+				// a swallowed walk error made "found nothing" indistinguishable
+				// from "could not look" (audit 3A P2-6)
+				walkErrs = append(walkErrs, fmt.Sprintf("%s: %v", p, err))
 				return nil
 			}
 			if d.IsDir() && d.Name() == ".git" {
@@ -333,6 +337,9 @@ func Find(r *root.Roots) ([]ConflictFile, error) {
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	if len(walkErrs) > 0 {
+		return out, fmt.Errorf("partial scan (results incomplete): %s", strings.Join(walkErrs, "; "))
+	}
 	return out, nil
 }
 

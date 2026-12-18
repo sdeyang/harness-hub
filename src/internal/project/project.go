@@ -447,14 +447,17 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 		if err := tw.WriteHeader(hdr); err != nil {
 			return nil, failArchive(err)
 		}
-		data, err := os.ReadFile(abs)
+		sf, err := os.Open(abs)
 		if err != nil {
 			return nil, failArchive(err)
 		}
-		if _, err := tw.Write(data); err != nil {
+		// streamed: a large source file must not be buffered whole (audit 3A P2-8)
+		cw, err := io.Copy(tw, sf)
+		sf.Close()
+		if err != nil {
 			return nil, failArchive(err)
 		}
-		total += fi.Size()
+		total += cw
 	}
 	if err := tw.Close(); err != nil {
 		f.Close()
@@ -471,11 +474,10 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 		return nil, err
 	}
 
-	raw, err := os.ReadFile(archive)
+	sha, arcSize, err := hashx.File(archive) // streamed, no full-archive buffer
 	if err != nil {
 		return nil, err
 	}
-	sha := hashx.Hex(raw)
 	if err := os.WriteFile(archive+".sha256", []byte(sha+"  "+filepath.Base(archive)+"\n"), 0o600); err != nil {
 		return nil, err
 	}
@@ -484,7 +486,7 @@ func Archive(r *root.Roots, name string, out io.Writer) (*ArchiveResult, error) 
 		Name:       name,
 		Archive:    archive,
 		SHA256:     sha,
-		Bytes:      int64(len(raw)),
+		Bytes:      arcSize,
 		Files:      len(rels),
 		ArchivedAt: time.Now().UTC().Format(time.RFC3339),
 	}

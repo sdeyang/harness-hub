@@ -29,6 +29,10 @@
 - 3D:全量 31 包零失败;gc/mcp/update -race 干净;真实根 doctor 27PASS+2WARN、gc gate 形状断言、rc 探针(--version=3/裸cas=3/--jsonx=1)全零移位
 - 新增测试:TestCheckSequenceSnapshot(26 检查快照)、TestStrayProjectsDirIgnored、TestImportManifestWriteFailureNoted
 
+## 3E 终验(本次实测)
+
+batch10 三测试:TestPutSurvivesCrashLeftoverTemp、TestPutConcurrentSameBlob(8 路并发+无 temp 残留)、TestPlanEmptyCompDirIgnoresCWD(诱饵 CWD 15 skills,去守卫即 RED)。全量 31 包零失败;cas/export/integration/conflict/project/skillpipe 六包 -race 干净;真实根 doctor 27PASS+2WARN rc=1、gc gate 形状、rc(--version=3/裸cas=3)、conflict find rc=0 全零移位。
+
 ## 提交
 
 - `8a54c91` P1 专项(已推 origin,公开仓 dde2d6c)

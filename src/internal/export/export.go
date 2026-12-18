@@ -13,9 +13,9 @@ package export
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
-	"hub/internal/gitcmd"
 	"hub/internal/hashx"
 	"io"
 	"os"
@@ -211,11 +211,15 @@ func resolveOut(r *root.Roots, out string, now time.Time) (string, error) {
 }
 
 func gitHead(dir string) string {
-	b, err := gitcmd.Run(dir, "rev-parse", "HEAD")
+	// bounded: a hung git (index.lock, credential prompt) must not hang
+	// the whole export (audit 3A P2-5)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "UNKNOWN"
 	}
-	return b
+	return strings.TrimSpace(string(b))
 }
 
 // copyDocs snapshots hub/docs into the package.
@@ -408,7 +412,9 @@ func writeTestResults(r *root.Roots, pkg string, skip bool) (bool, error) {
 	}
 	src := filepath.Join(r.Sys, "src")
 	run := func(name string, args ...string) error {
-		cmd := exec.Command(name, args...)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir = src
 		b, err := cmd.Output()
 		rc := -1
@@ -428,7 +434,9 @@ func writeTestResults(r *root.Roots, pkg string, skip bool) (bool, error) {
 		return os.WriteFile(filepath.Join(dir, flat+".txt"), []byte(hdr+string(b)), 0o644)
 	}
 	// go test -json (machine readable) + a human summary.
-	cmd := exec.Command("go", "test", "./...", "-json")
+	testCtx, testCancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer testCancel()
+	cmd := exec.CommandContext(testCtx, "go", "test", "./...", "-json")
 	cmd.Dir = src
 	out, terr := cmd.Output()
 	pass, fail := 0, 0

@@ -403,29 +403,8 @@ func Import(r *root.Roots, from, into string, dryRun bool, w io.Writer) error {
 		if _, err := os.Stat(dest); err != nil {
 			continue // new skill in this scope
 		}
-		srcFiles, err := filesUnder(s)
-		if err != nil {
+		if err := compareSkillTrees(name, sc.String(), "collision", from, s, dest); err != nil {
 			return err
-		}
-		dstFiles, err := filesUnder(dest)
-		if err != nil {
-			return err
-		}
-		if strings.Join(srcFiles, ",") != strings.Join(dstFiles, ",") {
-			return fmt.Errorf("REJECT: skill %q exists in scope %s with a different file set (collision from %s); no silent overwrite", name, sc, from)
-		}
-		for _, rel := range srcFiles {
-			a, err := os.ReadFile(filepath.Join(s, rel))
-			if err != nil {
-				return err
-			}
-			b, err := os.ReadFile(filepath.Join(dest, rel))
-			if err != nil {
-				return err
-			}
-			if string(a) != string(b) {
-				return fmt.Errorf("REJECT: skill %q exists in scope %s with different content in %s (collision from %s); no silent overwrite", name, sc, rel, from)
-			}
 		}
 		fmt.Fprintf(w, "SKIP   skill %q already in scope %s, byte-identical\n", name, sc)
 	}
@@ -438,38 +417,81 @@ func Import(r *root.Roots, from, into string, dryRun bool, w io.Writer) error {
 		dest := filepath.Join(skillsRoot, name)
 		_, destStat := os.Stat(dest)
 		destExisted := destStat == nil
-		srcFiles, err := filesUnder(s)
+		if err := writeSkillTree(r, w, sc, name, s, func(e error) error { return writeAborted(dest, destExisted, e) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// compareSkillTrees is the collision gate shared by Import and Adopt
+// (audit 3A P2-10): identical file set and byte-identical content, never a
+// silent overwrite. originLabel distinguishes the call sites' wording
+// ("collision" for Import, "adopt" for Adopt).
+func compareSkillTrees(name, scope, originLabel, origin, srcDir, dstDir string) error {
+	srcFiles, err := filesUnder(srcDir)
+	if err != nil {
+		return err
+	}
+	dstFiles, err := filesUnder(dstDir)
+	if err != nil {
+		return err
+	}
+	if strings.Join(srcFiles, ",") != strings.Join(dstFiles, ",") {
+		return fmt.Errorf("REJECT: skill %q exists in scope %s with a different file set (%s from %s); no silent overwrite", name, scope, originLabel, origin)
+	}
+	for _, rel := range srcFiles {
+		a, err := os.ReadFile(filepath.Join(srcDir, rel))
 		if err != nil {
 			return err
 		}
-		for _, rel := range srcFiles {
-			relPath := filepath.Join("shared", "agents", sc.Machine, sc.Harness, sc.Agent, "skills", name, rel)
-			abs := filepath.Join(r.Root, relPath)
-			target, _, err := domain.CheckWritePath(r, domain.KindSkill, abs)
-			if err != nil {
-				return writeAborted(dest, destExisted, fmt.Errorf("policy for %s: %w", relPath, err))
-			}
-			content, err := os.ReadFile(filepath.Join(s, rel))
-			if err != nil {
-				return writeAborted(dest, destExisted, err)
-			}
-			// Same content rule as MCP hub_shared_write (audit 06 M8): skill
-			// files sync through git + Syncthing and must not carry
-			// machine-local identity.
-			if err := domain.SharedContentGuard(r, content); err != nil {
-				return writeAborted(dest, destExisted, fmt.Errorf("content policy for %s: %w", relPath, err))
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				return writeAborted(dest, destExisted, err)
-			}
-			if err := atomicio.Write(target, content, atomicio.Options{
-				BackupDir: filepath.Join(r.Sys, "var", "backup"),
-				BackupRel: relPath,
-			}); err != nil {
-				return writeAborted(dest, destExisted, err)
-			}
-			fmt.Fprintf(w, "WROTE  %s (%d bytes)\n", target, len(content))
+		b, err := os.ReadFile(filepath.Join(dstDir, rel))
+		if err != nil {
+			return err
 		}
+		if string(a) != string(b) {
+			return fmt.Errorf("REJECT: skill %q exists in scope %s with different content in %s (%s from %s); no silent overwrite", name, scope, rel, originLabel, origin)
+		}
+	}
+	return nil
+}
+
+// writeSkillTree writes every file of srcDir into the agent-slot scope,
+// enforcing write policy and the shared-content guard per file, atomicio
+// with backup, unwinding a NEW skill via abort on any failure. Shared by
+// Import and Adopt (audit 3A P2-10).
+func writeSkillTree(r *root.Roots, w io.Writer, sc Scope, name, srcDir string, abort func(error) error) error {
+	srcFiles, err := filesUnder(srcDir)
+	if err != nil {
+		return abort(err)
+	}
+	for _, rel := range srcFiles {
+		relPath := filepath.Join("shared", "agents", sc.Machine, sc.Harness, sc.Agent, "skills", name, rel)
+		abs := filepath.Join(r.Root, relPath)
+		target, _, err := domain.CheckWritePath(r, domain.KindSkill, abs)
+		if err != nil {
+			return abort(fmt.Errorf("policy for %s: %w", relPath, err))
+		}
+		content, err := os.ReadFile(filepath.Join(srcDir, rel))
+		if err != nil {
+			return abort(err)
+		}
+		// Same content rule as MCP hub_shared_write (audit 06 M8): skill
+		// files sync through git + Syncthing and must not carry
+		// machine-local identity.
+		if err := domain.SharedContentGuard(r, content); err != nil {
+			return abort(fmt.Errorf("content policy for %s: %w", relPath, err))
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return abort(err)
+		}
+		if err := atomicio.Write(target, content, atomicio.Options{
+			BackupDir: filepath.Join(r.Sys, "var", "backup"),
+			BackupRel: relPath,
+		}); err != nil {
+			return abort(err)
+		}
+		fmt.Fprintf(w, "WROTE  %s (%d bytes)\n", target, len(content))
 	}
 	return nil
 }
@@ -736,25 +758,8 @@ func Adopt(r *root.Roots, fromScope, name, intoScope string, dryRun bool, w io.W
 	dstDir := filepath.Join(intoDir, filepath.FromSlash(name))
 	// collision gate (S3 semantics), before any write
 	if _, err := os.Stat(dstDir); err == nil {
-		dstFiles, err := filesUnder(dstDir)
-		if err != nil {
+		if err := compareSkillTrees(name, intoSc.String(), "adopt", fromSc.String(), srcDir, dstDir); err != nil {
 			return res, err
-		}
-		if strings.Join(srcFiles, ",") != strings.Join(dstFiles, ",") {
-			return res, fmt.Errorf("REJECT: skill %q exists in scope %s with a different file set (adopt from %s); no silent overwrite", name, intoSc, fromSc)
-		}
-		for _, rel := range srcFiles {
-			a, err := os.ReadFile(filepath.Join(srcDir, rel))
-			if err != nil {
-				return res, err
-			}
-			b, err := os.ReadFile(filepath.Join(dstDir, rel))
-			if err != nil {
-				return res, err
-			}
-			if string(a) != string(b) {
-				return res, fmt.Errorf("REJECT: skill %q exists in scope %s with different content in %s (adopt from %s); no silent overwrite", name, intoSc, rel, fromSc)
-			}
 		}
 		res.Files = len(srcFiles)
 		res.Bytes = srcBytes
@@ -792,31 +797,8 @@ func Adopt(r *root.Roots, fromScope, name, intoScope string, dryRun bool, w io.W
 	if err != nil {
 		return res, err
 	}
-	for _, rel := range srcFiles {
-		relPath := filepath.Join("shared", "agents", intoSc.Machine, intoSc.Harness, intoSc.Agent, "skills", name, rel)
-		abs := filepath.Join(r.Root, relPath)
-		target, _, err := domain.CheckWritePath(r, domain.KindSkill, abs)
-		if err != nil {
-			return res, writeAborted(dstDir, false, fmt.Errorf("policy for %s: %w", relPath, err))
-		}
-		content, err := os.ReadFile(filepath.Join(srcDir, rel))
-		if err != nil {
-			return res, writeAborted(dstDir, false, err)
-		}
-		// Same content rule as MCP hub_shared_write (audit 06 M8).
-		if err := domain.SharedContentGuard(r, content); err != nil {
-			return res, writeAborted(dstDir, false, fmt.Errorf("content policy for %s: %w", relPath, err))
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return res, writeAborted(dstDir, false, err)
-		}
-		if err := atomicio.Write(target, content, atomicio.Options{
-			BackupDir: filepath.Join(r.Sys, "var", "backup"),
-			BackupRel: relPath,
-		}); err != nil {
-			return res, writeAborted(dstDir, false, err)
-		}
-		fmt.Fprintf(w, "WROTE  %s (%d bytes)\n", target, len(content))
+	if err := writeSkillTree(r, w, intoSc, name, srcDir, func(e error) error { return writeAborted(dstDir, false, e) }); err != nil {
+		return res, err
 	}
 	recs[name] = adoptRecord{
 		Name: name, FromScope: fromSc.String(), FromPath: name,

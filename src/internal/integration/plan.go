@@ -113,6 +113,9 @@ func stagingGeneration(r *root.Roots, id string) (dir string, commit string) {
 
 // countSkills counts skills/<name>/SKILL.md entries under a component staging tree.
 func countSkills(componentDir string) int {
+	if componentDir == "" { // never resolve relative to the process CWD (audit 3A P2-7)
+		return 0
+	}
 	entries, err := os.ReadDir(filepath.Join(componentDir, "skills"))
 	if err != nil {
 		return 0
@@ -152,7 +155,7 @@ func superpowersPreconditions(r *root.Roots, c manifest.Component) ([]Precheck, 
 	n := countSkills(compDir)
 	add("skills-count-15", n == 15, fmt.Sprintf("skills=%d", n))
 	tools := filepath.Join(compDir, "skills", "using-superpowers", "references", "hermes-tools.md")
-	add("hermes-tools-mapping", fileExists(tools), tools)
+	add("hermes-tools-mapping", compDir != "" && fileExists(tools), tools)
 
 	overlay := OverlayDir(r, c.Get("id"), c.Get("commit"))
 	sha := gitHead(overlay)
