@@ -33,6 +33,11 @@ const (
 	Clean      = "CLEAN"
 	Changed    = "CHANGED"
 	Conflicted = "CONFLICT"
+
+	// absentValue is the three-way comparison value for "this machine's
+	// recorded document is gone from disk": a deletion is a real change, not
+	// a missing side.
+	absentValue = "absent"
 )
 
 // DocRef is one machine's view of a document. BaseSHA is the value this
@@ -246,8 +251,15 @@ func Scan(r *root.Roots) (*ScanReport, error) {
 			}
 			current[rec.MachineID] = d.SHA256
 		}
-		if mid != "" && localSHA != "" {
-			current[mid] = localSHA // this machine's truth is the file on disk
+		if mid != "" {
+			// A recorded document absent locally is a DELETION, a real change
+			// value: dropping the side here made deletions scan as CLEAN and
+			// Syncthing propagated them invisibly.
+			if localSHA != "" {
+				current[mid] = localSHA // this machine's truth is the file on disk
+			} else {
+				current[mid] = absentValue
+			}
 		}
 		var changed []string
 		vals := map[string]bool{}
@@ -273,7 +285,11 @@ func Scan(r *root.Roots) (*ScanReport, error) {
 			rep.Conflicts++
 		case len(changed) >= 1:
 			f.Verdict = Changed
-			f.Action = "single-sided change: let it arrive, then `conflict record --rebase`"
+			if localSHA == "" {
+				f.Action = "local copy deleted: restore it, or accept the deletion with `conflict record --rebase`"
+			} else {
+				f.Action = "single-sided change: let it arrive, then `conflict record --rebase`"
+			}
 			rep.Changed++
 		default:
 			f.Verdict = Clean

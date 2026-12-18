@@ -69,9 +69,15 @@ type GCReport struct {
 	Blobs        int      `json:"blobs"`
 	Referenced   int      `json:"referenced"`
 	Unreferenced []string `json:"unreferenced,omitempty"`
+	Malformed    []string `json:"malformed,omitempty"`
 	Deleted      int      `json:"deleted"`
 	Policy       string   `json:"policy"`
 }
+
+// ValidSHA reports whether s is a full 64-hex sha256. Blob layout assumes it:
+// BlobPath slices sha[:2], so any shorter string (e.g. a junk file a peer
+// dropped into shared/data/cas over Syncthing) must never reach it.
+func ValidSHA(s string) bool { return shaRe.MatchString(s) }
 
 // DataRoot returns shared/data.
 func DataRoot(r *root.Roots) string { return filepath.Join(r.Shared, filepath.FromSlash(dataRel)) }
@@ -373,6 +379,10 @@ func GC(r *root.Roots) (*GCReport, error) {
 			return nil
 		}
 		sha := filepath.Base(p)
+		if !ValidSHA(sha) {
+			rep.Malformed = append(rep.Malformed, strings.TrimPrefix(p, casRoot(r)+string(os.PathSeparator)))
+			return nil
+		}
 		if live[sha] {
 			rep.Referenced++
 		} else {

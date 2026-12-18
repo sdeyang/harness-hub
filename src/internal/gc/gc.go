@@ -271,6 +271,9 @@ func collectCAS(r *root.Roots) (CASReport, error) {
 	rep.Referenced = g.Referenced
 	rep.Unreferenced = len(g.Unreferenced)
 	for _, sha := range g.Unreferenced {
+		if !cas.ValidSHA(sha) { // defense in depth: BlobPath slices sha[:2]
+			continue
+		}
 		if fi, serr := os.Stat(cas.BlobPath(r, sha)); serr == nil {
 			rep.UnreferencedBytes += fi.Size()
 		}

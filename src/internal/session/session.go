@@ -183,18 +183,39 @@ func Seal(r *root.Roots, harness string) (*Shard, error) {
 	if _, err := os.Stat(open); err != nil {
 		return nil, fmt.Errorf("no open shard for harness %q (hub session append --harness %s)", harness, harness)
 	}
+	// Seal joins Append's single-writer protocol: without this lock an
+	// in-flight Append writes into the shard mid-seal and the manifest hash
+	// desyncs forever (peers then reject every future export of this machine).
+	lf, err := os.OpenFile(filepath.Join(dir, "."+openPrefix+mid+".jsonl.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer lf.Close()
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, fmt.Errorf("flock: %w", err)
+	}
+	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
+	// number from the HIGHEST existing sealed shard, not from the count:
+	// post-import cleanup removes shards, and count+1 then silently renames
+	// over a surviving sealed shard, destroying published content.
 	n := 0
 	for _, e := range ents {
 		if strings.HasSuffix(e.Name(), SealedExt) {
-			n++
+			var k int
+			if _, perr := fmt.Sscanf(e.Name(), "%4d-", &k); perr == nil && k > n {
+				n = k
+			}
 		}
 	}
 	base := fmt.Sprintf("%04d-%s", n+1, mid)
 	target := filepath.Join(dir, base+SealedExt)
+	if _, err := os.Stat(target); err == nil {
+		return nil, fmt.Errorf("sealed shard %s already exists (refusing to overwrite published content)", base+SealedExt)
+	}
 	if err := os.Rename(open, target); err != nil {
 		return nil, err
 	}
