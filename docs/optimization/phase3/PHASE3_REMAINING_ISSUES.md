@@ -10,14 +10,18 @@
 3. **`hub gc` panic(cas 目录垃圾名)**(cas.go:83-85 BlobPath `sha[:2]` 无输入门 + cas.go:375 GC 收集任意文件名 + gc.go:274 消费):`touch shared/data/cas/ab/x && hub gc` → `panic: slice bounds out of range [:2] with length 1`(父探针实测 rc=2 panic)。shared 是 Syncthing 同步行,垃圾名可由对端投递。
 4. **conflict.Scan 本机删除不可见**(conflict.go:236-251):本地哈希为空即整侧丢弃;父探针:record 后删除文件 → scan 报 **verdict=CLEAN, action=none**(单机场景,比片段的 CHANGED 更糟),删除完全隐形,同步将静默传播删除。
 
-## B. 新发现 P2(**13 项**,明细与位置见 PHASE3_PACKAGE_REVIEW.md §0 表 + 热点表)—— 12 项闭环,残 1 项
+## B. 新发现 P2(**13 项**,明细与位置见 PHASE3_PACKAGE_REVIEW.md §0 表 + 热点表)—— **13 项全部闭环(2026-12-21)**
 
 > **2026-12-21 复核更正**:本节原写「12 项」而正文列举 **13** 项;原写「其余为判保留项」亦不准。逐项对代码复核后的真实分布:
 > - **3E `cc5639e` 修 7 项**:cas Put 固定 temp、cas 尺寸门在读后、export 三 exec 零超时、integration compDir 读进程 CWD、conflict Find 吞 WalkDir、project Archive 全文入内存、skillpipe 孪生块提取。
 > - **3F 修 2 项**:P2-9 Adopt 搬运 `.git`(`a401f05`)、doctor --fix 与 update 锁互斥 = R-13(`bc66c27`)。
 > - **3C 修 2 项**:session.Import 正常路径 manifest `_ =` = P2-1(`69f2f04` 段,`TestImportManifestWriteFailureNoted`)、doctor.go:118 恒假守卫 = P2-A3(`c268e6d`,`TestStrayProjectsDirIgnored`)。
 > - **3C 顺带**:`doctor.Run` 320 行拆为四域检查(`69f2f04`),行数问题闭环;**测试粒度未跟进**——四个检查函数至今零直接测试,全部 doctor 测试仍驱动整个 `Run`。
-> - **残 1 项(现仍在)**:`session.List` 吞遍历错与分片哈希失败——`session.go` 的 `WalkDir` 回调对 `err != nil` 直接 `return nil`,`HashFile` 失败亦 `return nil`,损坏/不可读分片从列表里**静默消失**。修之需让 `List` 返回错误,会改 `hub session list` 的 rc 与输出(外部行为变更),按外部行为口径等用户拍板。
+> - **残项已闭环(2026-12-21,用户授权「按你的建议进行自主修复」)**:`session.List` 原吞 `WalkDir` 遍历错与分片哈希失败(`return nil`),损坏/不可读分片从 `hub session list`、`hub session inbox`、`hub_session_list` 里**静默消失**。现收集失败路径并以 `partial scan (results incomplete): <paths>` 返回,已读到的分片仍随错误一并交付;顺带把每分片两遍读(`HashFile` + `countLines`)合并成单遍 `hashAndCount`(`io.TeeReader`,行数与 `countLines` 逐字等价,超 1 MiB token 后的余字节仍进哈希)。
+>   - **RED→GREEN**:HEAD 语义下 3 项损坏测试全 FAIL(`unreadable shard must surface: got 1 shards, nil error`),4 项健康态测试在 HEAD 下即 PASS → 只改损坏行为。
+>   - **外部行为实证**:健康根 6 条命令(text/json/harness 过滤)`rc` 与 stdout 与改前二进制**逐字节相同**;损坏树 fixture:改前 `shards=0 rc=0`(数据隐形),改后 `rc=1` 并报出路径;权限恢复后回到原状。真实根 doctor 仍 27 PASS + 2 WARN + rc=1。
+>   - **边界**:无 sessions 根(新机从未 append)保持「空列表 + 无错」——改前二进制实测 `shards=0 rc=0`,缺失是常态不是损坏,不得转成 rc=1。
+>   - 60 分片 71 MB 树实测:`session list` 0.079s→0.069s(-13%,读遍数 2→1;sha256 走 SHA-NI,绝对增益小,收益在慢盘/网络盘与冷缓存)。
 
 session Import 正常路径 manifest `_ =`(545)/ List 吞遍历错(294);cas Put 固定 temp 并发失败+永久阻塞(147-151)/ 尺寸门在读后(99-105,实测 1.2 GiB 分配);export 三 exec 零超时零 context(213/410/430);integration compDir=="" 读进程 CWD(plan.go:148-152,实测计数 15);conflict Find 吞 WalkDir 错(294-296);project Archive 全文入内存(451/475)/ Adopt 原样搬运 .git 含 hooks(227-262/344);skillpipe Import/Adopt 孪生块未提取(403-434 vs 741-761、439-476 vs 798-823);doctor.Run 320 行零测试粒度(60);doctor --fix 与 update 无锁互斥(78/190/211,实测写路径不重叠);doctor.go:118 死代码守卫(audit 03 D6 carryover,`&&` 恒假,杂散目录误 WARN)。
 

@@ -18,9 +18,12 @@ package session
 import (
 	"bufio"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hub/internal/hashx"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -97,9 +100,41 @@ func uuid() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// HashFile returns the sha256 and size of a file.
 // HashFile returns the sha256 and size of a file (shared streaming hasher).
 func HashFile(p string) (string, int64, error) { return hashx.File(p) }
+
+// hashAndCount streams a shard ONCE and returns (sha256, byte size, non-blank
+// line count). List used to open every shard twice — HashFile then countLines —
+// so each `hub session list` / `hub session inbox` / hub_session_list call read
+// the whole sessions tree twice. The line count uses the identical Scanner
+// configuration as countLines, so counts are byte-for-byte the same; any bytes
+// past a scanner stop (oversized token) are still fed to the hash, so the sha
+// always covers the whole file.
+func hashAndCount(p string) (string, int64, int, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	defer f.Close()
+	st, serr := f.Stat()
+	if serr != nil {
+		return "", 0, 0, serr
+	}
+	h := sha256.New()
+	tee := io.TeeReader(f, h)
+	sc := bufio.NewScanner(tee)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	n := 0
+	for sc.Scan() {
+		if strings.TrimSpace(sc.Text()) != "" {
+			n++
+		}
+	}
+	if _, derr := io.Copy(io.Discard, tee); derr != nil {
+		return "", 0, 0, derr
+	}
+	return hex.EncodeToString(h.Sum(nil)), st.Size(), n, nil
+}
 
 func countLines(p string) int {
 	f, err := os.Open(p)
@@ -308,19 +343,45 @@ func readEvents(p string) []Event {
 	return out
 }
 
-// List returns every shard under the sessions root, oldest name first.
+// List returns the shards under the sessions root. A tree that cannot be fully
+// read must never read as "no shards": the walk used to swallow every
+// WalkDir/hash failure with a bare `return nil`, so a corrupted or unreadable
+// shard vanished from `hub session list`, from `hub session inbox`, and from
+// the hub_session_list MCP tool with no trace — the same invisibility class as
+// the sealed-shard losses fixed in 3A. Failures are collected and surfaced as a
+// partial-scan error while the shards that WERE read stay available.
+//
+// External behavior change (authorized 2026-12-21): callers hard-fail on
+// error, so a damaged tree now yields rc=1 / MCP failure with the offending
+// paths named, instead of a clean-looking short list. Only damage changes
+// behavior: a healthy tree is byte-for-byte unchanged, and a machine with no
+// sessions root yet keeps answering an empty list with no error.
 func List(r *root.Roots, harness string) ([]Shard, error) {
 	base := SessionsRoot(r)
+	if _, serr := os.Lstat(base); serr != nil {
+		// A machine that has never appended has NO sessions root at all, and
+		// `hub session list` / `inbox` answered shards=0 / rc=0 there before this
+		// change (probe on the pre-change binary). Absence is normal, not damage:
+		// keep the empty-success contract. Any other Lstat failure (EACCES,
+		// ENOTDIR on the path) is damage and must surface.
+		if os.IsNotExist(serr) {
+			return nil, nil
+		}
+		return nil, serr
+	}
 	var out []Shard
+	var partial []string
 	err := filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			partial = append(partial, filepath.ToSlash(p)+": "+err.Error())
+			return nil // keep scanning; a partial list beats a fabricated empty one
 		}
 		if d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
 			return nil
 		}
 		rel, rerr := filepath.Rel(base, p)
 		if rerr != nil {
+			partial = append(partial, filepath.ToSlash(p)+": "+rerr.Error())
 			return nil
 		}
 		segs := strings.Split(filepath.ToSlash(rel), "/")
@@ -334,12 +395,13 @@ func List(r *root.Roots, harness string) ([]Shard, error) {
 		if strings.HasSuffix(d.Name(), SealedExt) {
 			state = "sealed"
 		}
-		sha, size, herr := HashFile(p)
+		sha, size, events, herr := hashAndCount(p)
 		if herr != nil {
+			partial = append(partial, filepath.ToSlash(p)+": "+herr.Error())
 			return nil
 		}
 		out = append(out, Shard{Harness: segs[0], MachineID: segs[1], Name: segs[2],
-			State: state, Events: countLines(p), Size: size, SHA256: sha})
+			State: state, Events: events, Size: size, SHA256: sha})
 		return nil
 	})
 	if err != nil {
@@ -354,6 +416,9 @@ func List(r *root.Roots, harness string) ([]Shard, error) {
 		}
 		return out[i].Name < out[j].Name
 	})
+	if len(partial) > 0 {
+		return out, fmt.Errorf("partial scan (results incomplete): %s", strings.Join(partial, "; "))
+	}
 	return out, nil
 }
 
