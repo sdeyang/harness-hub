@@ -65,4 +65,13 @@
 
 ## 未动(边界)
 
-C 类 R-11(MCP limit)/R-13(doctor --fix 锁)、D 类 R-12(lock 三解析器)、3C(doctor.Run 拆分、CLI case 提取)、3D(删除候选执行)、P2 组其余项(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块、session Import 吞错)——全部保留,见 REMAINING_ISSUES。
+> **2026-12-21 更正**:本节原为 3B 版残留,曾把 3C/3D/3E/3F **已修**项(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块、session Import 吞错、R-11/R-12/R-13、3C 拆分、3D 删除候选)列为「保留」,与本文件上方各节自相矛盾。按代码 grep 复核,上述项全部在位:export 三 exec 带 `context.WithTimeout`(`export.go:216` 30s / `:415` 15m / `:437` 45m)、cas Put 尺寸门前置(`cas.go:107` `os.Stat`)+ 唯一 temp(`cas.go:162` `os.CreateTemp`)、project Archive 流式(`project.go:467` `io.Copy` + `:489` `hashx.File`)、doctor 杂散目录守卫已 `existsAny`(`doctor_checks.go:55`)。
+
+真正未动的只有 **6 项「遗留决策」**(记录不修,理由见 `optimization/NEXT_TASK_PROMPT.md` 遗留清单与 `PHASE3_REMAINING_ISSUES.md` §E):
+
+1. mcp schema 层 `-32602` 拒绝零审计痕迹(审计流语义=工具调用层,改之变流语义)。
+2. kbvec 同维度异模型仅凭 dims 不可证(meta 记模型名,端点身份需 `/props` 类接口,未扩面)。
+3. `hub gc` 默认真删(F5 既定设计,gate 断言 `dry_run is False`,不宜改默认)。
+4. CLI 根解析先于子命令校验(根不可解析 → rc=1 而非 rc=3,D7 设计内,STATE.md 已注记)。
+5. export flat 工件名净化规则(`/`→`_`)与 gate 断言耦合,改名需同步 gate。
+6. AGENTS.md 受保护,优化全程未触碰。

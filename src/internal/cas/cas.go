@@ -94,7 +94,6 @@ func refPath(r *root.Roots, name string) string {
 	return filepath.Join(refRoot(r), name+".json")
 }
 
-// HashBytes returns the hex sha256 of b.
 // HashBytes returns the hex sha256 of b (shared helper).
 func HashBytes(b []byte) string { return hashx.Hex(b) }
 
