@@ -192,7 +192,7 @@ func stageUnlocked(r *root.Roots, id string, opts StageOptions) (*StageResult, e
 		Result:       stageResult(tests),
 		Detail:       fmt.Sprintf("version=%s commit=%s files=%d", version, commit, fileCount),
 	}); err != nil {
-		notes = fmt.Sprintf("WARN: history append failed: %v", err)
+		notes = historyAppendWarn(err)
 	}
 
 	return &StageResult{
@@ -384,7 +384,7 @@ func applyExecute(r *root.Roots, id string, comp *manifest.Component, marker *Ap
 		return report, nil
 	}
 	prevTarget, hadPrev := readCurrentTarget(r)
-	if err := atomicSwitch(CurrentPath(r), releaseDir); err != nil {
+	if err := gen.AtomicSwitch(CurrentPath(r), releaseDir); err != nil {
 		recordApplyVerdict(r, report, "FAILED", withContext(fmt.Sprintf("atomic switch: %v", err), stepNotes))
 		return report, nil
 	}
@@ -403,7 +403,7 @@ func applyExecute(r *root.Roots, id string, comp *manifest.Component, marker *Ap
 		// yet reported success" red line (audit 01 C-2).
 		var recoveryErrs []string
 		if hadPrev {
-			if err := atomicSwitch(CurrentPath(r), prevTarget); err != nil {
+			if err := gen.AtomicSwitch(CurrentPath(r), prevTarget); err != nil {
 				recoveryErrs = append(recoveryErrs, fmt.Sprintf("restore current -> %s: %v", prevTarget, err))
 			}
 		} else {
@@ -458,7 +458,7 @@ func recordApplyVerdict(r *root.Roots, report *ApplyReport, result, detail strin
 		Result:       result,
 		Detail:       detail,
 	}); err != nil {
-		report.Detail += fmt.Sprintf("; WARN: history append failed: %v", err)
+		report.Detail += "; " + historyAppendWarn(err)
 	}
 }
 
@@ -706,15 +706,6 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return err
 }
 
-// atomicSwitch points currentPath at target via same-directory temp symlink
-// + rename (UPDATE-POLICY.md §1 step 13; mirrors Rollback's switch-back).
-func atomicSwitch(currentPath, target string) error {
-	// Single atomic-swap implementation shared with gen (audit 06 M5: two
-	// implementations with diverging temp-name conventions; the update-side
-	// fixed name collided under concurrency and left .rollback.tmp residue).
-	return gen.AtomicSwitch(currentPath, target)
-}
-
 // readCurrentTarget returns the current pointer's symlink target, if present.
 func readCurrentTarget(r *root.Roots) (string, bool) {
 	link, err := os.Readlink(CurrentPath(r))
@@ -760,6 +751,23 @@ type RollbackResult struct {
 
 // Rollback restores the previous generation and preserves user data.
 // It never deletes user Skills/Knowledge/Memory/Session/Data.
+// historyAppendWarn renders the diagnosable suffix appended whenever an
+// audit history write fails (single format, 4 call sites; never silent).
+func historyAppendWarn(err error) string {
+	return fmt.Sprintf("WARN: history append failed: %v", err)
+}
+
+// rejectRollback records a refused rollback in history and returns the
+// failed result (4 refusal sites shared the same 6-line block; P3).
+func rejectRollback(r *root.Roots, result *RollbackResult, detail string) (*RollbackResult, error) {
+	result.Detail = detail
+	_ = AppendHistory(r, HistoryEntry{
+		TimestampUTC: time.Now().UTC().Format(time.RFC3339),
+		Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
+	})
+	return result, nil
+}
+
 func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 	// Acquire lock
 	lock, err := uplock.Acquire(r.Sys, "rollback")
@@ -816,12 +824,7 @@ func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 			}
 		}
 		if !found {
-			result.Detail = fmt.Sprintf("rollback refused: target %q was never activated (no such entry in history)", targetGen)
-			_ = AppendHistory(r, HistoryEntry{
-				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
-				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
-			})
-			return result, nil
+			return rejectRollback(r, result, fmt.Sprintf("rollback refused: target %q was never activated (no such entry in history)", targetGen))
 		}
 	} else {
 		targetGen = prevGen
@@ -831,20 +834,10 @@ func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 	// failure with a named cause, never a silent success (audit 01 H-2).
 	if currentTarget != "" {
 		if targetGen == "" {
-			result.Detail = fmt.Sprintf("rollback refused: no previous activated generation in history (current=%s)", currentTarget)
-			_ = AppendHistory(r, HistoryEntry{
-				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
-				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
-			})
-			return result, nil
+			return rejectRollback(r, result, fmt.Sprintf("rollback refused: no previous activated generation in history (current=%s)", currentTarget))
 		}
 		if targetGen == currentTarget {
-			result.Detail = fmt.Sprintf("rollback refused: target %q is the current generation", targetGen)
-			_ = AppendHistory(r, HistoryEntry{
-				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
-				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
-			})
-			return result, nil
+			return rejectRollback(r, result, fmt.Sprintf("rollback refused: target %q is the current generation", targetGen))
 		}
 		// Activated generations live in releases/ (apply moves them there);
 		// staging/ is the fallback for pre-move states (audit 01: the old
@@ -858,14 +851,9 @@ func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 			}
 		}
 		if targetPath == "" {
-			result.Detail = fmt.Sprintf("rollback refused: target generation dir missing under releases/ and staging/: %s", targetGen)
-			_ = AppendHistory(r, HistoryEntry{
-				TimestampUTC: time.Now().UTC().Format(time.RFC3339),
-				Operation:    "rollback", Result: "FAILED", Detail: result.Detail,
-			})
-			return result, nil
+			return rejectRollback(r, result, fmt.Sprintf("rollback refused: target generation dir missing under releases/ and staging/: %s", targetGen))
 		}
-		if err := atomicSwitch(currentPath, targetPath); err != nil {
+		if err := gen.AtomicSwitch(currentPath, targetPath); err != nil {
 			// H-3: the pointer was NOT switched. This is a critical failure:
 			// return the error — never a zero-field result claiming success.
 			herr := AppendHistory(r, HistoryEntry{
@@ -908,7 +896,7 @@ func Rollback(r *root.Roots, opts RollbackOptions) (*RollbackResult, error) {
 		Result:       map[bool]string{true: "ROLLED_BACK", false: "FAILED"}[result.Success],
 		Detail:       result.Detail,
 	}); err != nil {
-		result.Detail += fmt.Sprintf("; WARN: history append failed: %v", err)
+		result.Detail += "; " + historyAppendWarn(err)
 	}
 
 	return result, nil
@@ -1144,7 +1132,7 @@ func SelfUpdate(r *root.Roots, offline bool) (*SelfUpdateResult, error) {
 		Result:       "CHECKED",
 		Detail:       result.Detail,
 	}); err != nil {
-		result.Detail += fmt.Sprintf("; WARN: history append failed: %v", err)
+		result.Detail += "; " + historyAppendWarn(err)
 	}
 
 	return result, nil

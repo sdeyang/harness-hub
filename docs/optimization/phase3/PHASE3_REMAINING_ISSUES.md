@@ -14,7 +14,7 @@
 
 session Import 正常路径 manifest `_ =`(545)/ List 吞遍历错(294);cas Put 固定 temp 并发失败+永久阻塞(147-151)/ 尺寸门在读后(99-105,实测 1.2 GiB 分配);export 三 exec 零超时零 context(213/410/430);integration compDir=="" 读进程 CWD(plan.go:148-152,实测计数 15);conflict Find 吞 WalkDir 错(294-296);project Archive 全文入内存(451/475)/ Adopt 原样搬运 .git 含 hooks(227-262/344);skillpipe Import/Adopt 孪生块未提取(403-434 vs 741-761、439-476 vs 798-823);doctor.Run 320 行零测试粒度(60);doctor --fix 与 update 无锁互斥(78/190/211,实测写路径不重叠);doctor.go:118 死代码守卫(audit 03 D6 carryover,`&&` 恒假,杂散目录误 WARN)。
 
-## C. P3 清单(约 15 项;R-01/02/03/04/07/09/23 已在 3B 完成 ✅ b3de95f)
+## C. P3 清单(约 15 项;R-01/02/03/04/07/09/23 已在 3B 完成 ✅ b3de95f;残项已在 3C/3D/3F + P3 收口批 43e368d/d926260/c2720d1/e3cd2d0 全部闭环 ✅)
 
 CLI 解析多策略并存(4 套,分工文档化即可)、cmdCAS/cmdSkills 平铺、sha8 注释漂移(cli.go:148)、cmdReindex 第二 domain 校验器(865)、MCP limit 三样(226/389/403)、update.atomicSwitch 纯委托壳(710)、gc.TreeSHA 死 API(512)、5 个单调用者壳(root 三访问器/okText/short/dirExists/hexSHA)、history-WARN 后缀 4 处、Rollback 拒绝记录 4×6 行、hashx Hex 未收口 9 站、gitcmd 漏网 11 站、update tmp+rename 2 站、OverlayDir 双实现、generation.lock 三解析器、禁入清单三处编码、kbindex 双 runner、sqlQuote/sqlStr 分叉(风险 D)。
 

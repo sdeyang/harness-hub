@@ -37,6 +37,10 @@ batch10 三测试:TestPutSurvivesCrashLeftoverTemp、TestPutConcurrentSameBlob(8
 
 batch11 测试:project 泄漏探针、mcp argLimit 语义表、gen 双 schema+字节兼容、doctor 锁互斥(含控制组)。全量 31 包零失败;project/mcp/gen/doctor/update/integration/cli 七包 -race 干净;真实根 doctor 27PASS+2WARN rc=1、gc gate 形状、rc 探针(--version=3/裸cas=3/--jsonx=1)、skills list rc=0 全零移位。
 
+## P3 收口批终验(本次实测)
+
+新增 batch12 测试:hubinit TestGitignoreBytes(生成字节钉死)、doctor TestIsIgnoredPrefixSingleSource、cli rcbaseline reindex 域用例。全量 31 包零失败;cli/update/kbindex/hubinit/doctor 五包 -race 干净;真实根 doctor 27PASS+2WARN rc=1、gc 形状、reindex --domain bogus rc=1、--version=3、裸 cas=3 全零移位。
+
 ## 提交
 
 - `8a54c91` P1 专项(已推 origin,公开仓 dde2d6c)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"hub/internal/atomicio"
@@ -21,8 +22,15 @@ import (
 	"hub/internal/version"
 )
 
-const hubGitignore = "dist/\nvar/\netc/\n*.lock\n"
-const sharedGitignore = "data/\nartifacts/\n*.lock\n"
+// HubIgnoredDirs / SharedIgnoredDirs are the single source of truth for
+// the repo .gitignore contents (audit P3 D-07: the lists were encoded in
+// three places; hubinit writes, doctor validates, both consume these).
+// The generated file bytes are pinned by TestGitignoreBytes.
+var HubIgnoredDirs = []string{"dist/", "var/", "etc/"}
+var SharedIgnoredDirs = []string{"data/", "artifacts/"}
+
+var hubGitignore = strings.Join(append(append([]string{}, HubIgnoredDirs...), "*.lock"), "\n") + "\n"
+var sharedGitignore = strings.Join(append(append([]string{}, SharedIgnoredDirs...), "*.lock"), "\n") + "\n"
 
 const sharedReadme = `# shared — cross-machine shared domain (git repo #2)
 

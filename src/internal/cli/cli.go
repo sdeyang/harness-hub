@@ -48,6 +48,17 @@ type flagVal struct{ Val, Raw string }
 // Returns: vals (value flags), bools, pos (bare positionals),
 // unknownDash (dash tokens nobody knows), dangling (value flag at the end
 // with no value). Callers choose the policy for unknownDash/dangling.
+// Flag parsing uses four deliberate strategies (audit P3: documented, not
+// unified — each fits a distinct command shape):
+//   - flagscan: generic spec-driven scan (value/bool flags, positionals,
+//     unknown-dash and dangling detection) for the JSON-flag commands.
+//   - splitFlags: positional/flag split for commands that re-dispatch the
+//     flag remainder to a sub-parser (p5/p6 families).
+//   - extractFlags: hand-rolled fixed-flag parse for the p6 verb set
+//     (few flags, no variadics).
+//   - parseLimit: shared --limit coercion on top of a flagscan flagVal.
+//
+// New commands must pick one of these four; do not add a fifth parser.
 func flagscan(args []string, spec map[string]bool) (vals map[string]flagVal, bools map[string]bool, pos, unknownDash, dangling []string) {
 	vals = map[string]flagVal{}
 	bools = map[string]bool{}
@@ -862,11 +873,11 @@ func cmdReindex(rootFlag string, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	switch *domFlag {
-	case "", kbindex.DomainAll, kbindex.DomainKnowledge, kbindex.DomainDocs:
-	default:
-		fmt.Fprintf(os.Stderr, "invalid --domain %q (want knowledge|docs|all)\n", *domFlag)
-		return 1
+	if *domFlag != "" {
+		if verr := validateDomain(*domFlag); verr != nil {
+			fmt.Fprintln(os.Stderr, verr)
+			return 1
+		}
 	}
 	r, ok := resolve(rootFlag)
 	if !ok {

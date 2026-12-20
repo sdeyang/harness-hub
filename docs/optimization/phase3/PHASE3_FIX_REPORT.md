@@ -54,6 +54,15 @@
 
 至此 3A 审计发现的全部问题(P0 22 项→二阶段清零、P1 4 项、P2 12 项、P3 精简、删除候选、C/D 语义决策)全部闭环,无遗留挂起。
 
+## P3 残项收口批(提交 43e368d / d926260 / c2720d1 / e3cd2d0,用户「都做」)
+
+- CLI:cmdReindex 第三份 domain 校验删除复用 validateDomain(输出逐字不变);四套 flag 解析策略分工写入注释并禁止新增第五套;rcbaseline 增补 reindex --domain bogus 用例。
+- update:atomicSwitch 委托壳删除(3 调用点直调 gen.AtomicSwitch);historyAppendWarn 单点渲染 4 处 WARN 后缀;rejectRollback 收敛 4 段 6 行拒绝记录(文案与 history 字节不变)。
+- kbindex:RunSQL/sqlite3 孪生 exec 收敛 runSQLCore(唯一差异 stdin 用 *string 表达)。
+- D-07:hubinit 导出 HubIgnoredDirs/SharedIgnoredDirs 为禁入清单单一事实源,.gitignore 文件字节由列表生成(TestGitignoreBytes 钉死),doctor 两处校验消费之(isIgnoredPrefix),检查项名称与条数逐字不变。
+
+至此 3A 审计的 P3 清单全部闭环(其余项已在 3B/3C/3D/3F 完成)。
+
 ## 未动(边界)
 
 C 类 R-11(MCP limit)/R-13(doctor --fix 锁)、D 类 R-12(lock 三解析器)、3C(doctor.Run 拆分、CLI case 提取)、3D(删除候选执行)、P2 组其余项(export 超时、cas Put 并发/尺寸门、integration CWD、project 内存/.git、skillpipe 孪生块、session Import 吞错)——全部保留,见 REMAINING_ISSUES。

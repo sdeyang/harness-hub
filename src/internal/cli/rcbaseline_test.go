@@ -94,6 +94,11 @@ func TestRcBaseline(t *testing.T) {
 	// D7 documented behavior: with an unresolvable root, family commands
 	// report the root error (rc=1) BEFORE subcommand validation (rc=3).
 	t.Setenv("HUB_ROOT", filepath.Join(hubRoot, "nope"))
+	// P3 D-07 validator unification: reindex shares validateDomain; bad
+	// domain must keep rc=1 and the exact stderr contract.
+	if got := Run([]string{"reindex", "--domain", "bogus"}); got != 1 {
+		t.Errorf("reindex --domain bogus rc=%d want 1", got)
+	}
 	if got := Run([]string{"project", "bogus"}); got != 1 {
 		t.Errorf("root-missing project bogus = %d, want 1 (root error precedes NOT_IMPLEMENTED)", got)
 	}

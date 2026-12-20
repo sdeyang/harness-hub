@@ -16,6 +16,7 @@ import (
 	"hub/internal/config"
 	"hub/internal/gc"
 	"hub/internal/gitcmd"
+	"hub/internal/hubinit"
 	"hub/internal/kbindex"
 	"hub/internal/manifest"
 	"hub/internal/root"
@@ -171,8 +172,8 @@ func configChecks(rep *report, r *root.Roots, fix bool) {
 
 func hygieneChecks(rep *report, r *root.Roots, fix bool) {
 	// gitignore contents
-	checkGitignore(rep, r.Sys, []string{"dist/", "var/", "etc/"})
-	checkGitignore(rep, r.Shared, []string{"data/", "artifacts/"})
+	checkGitignore(rep, r.Sys, hubinit.HubIgnoredDirs)
+	checkGitignore(rep, r.Shared, hubinit.SharedIgnoredDirs)
 
 	// orphan temp files: the gc whitelist (hub/var/tmp) is the ONLY place
 	// the Hub may delete files (gc.go package doc, AGENTS.md, ADR-0002 §6).
@@ -198,7 +199,7 @@ func hygieneChecks(rep *report, r *root.Roots, fix bool) {
 				if line == "" {
 					continue
 				}
-				if strings.HasPrefix(line, "etc/") || strings.HasPrefix(line, "var/") || strings.HasPrefix(line, "dist/") {
+				if isIgnoredPrefix(line) {
 					rep.add("git-tracking", "warn", "warn", repoRoot+" tracks forbidden path "+line)
 				}
 			}
@@ -339,4 +340,15 @@ func finish(rep *report, jsonOut bool, out io.Writer) int {
 	}
 	fmt.Fprintf(out, "RESULT exit=%d\n", exit)
 	return exit
+}
+
+// isIgnoredPrefix reports a tracked file under a hub-repo ignored dir
+// (single list source: hubinit.HubIgnoredDirs, audit P3 D-07).
+func isIgnoredPrefix(line string) bool {
+	for _, d := range hubinit.HubIgnoredDirs {
+		if strings.HasPrefix(line, d) {
+			return true
+		}
+	}
+	return false
 }

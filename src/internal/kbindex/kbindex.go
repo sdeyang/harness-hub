@@ -62,21 +62,22 @@ type Hit struct {
 // argv) with extra sqlite3 CLI args. Single implementation shared with
 // kbvec (audit 07 B4: byte-for-byte duplicate of the old kbvec.runSQL).
 func RunSQL(db string, sql string, args ...string) (string, error) {
-	full := append([]string{db}, args...)
-	cmd := exec.Command("sqlite3", full...)
-	cmd.Stdin = strings.NewReader(sql)
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
-		return out.String(), fmt.Errorf("sqlite3 %v: %w: %s", args, err, strings.TrimSpace(errb.String()))
-	}
-	return out.String(), nil
+	return runSQLCore(db, &sql, args...)
 }
 
+// sqlite3 runs SQL passed as CLI arguments (no stdin script).
 func sqlite3(db string, args ...string) (string, error) {
+	return runSQLCore(db, nil, args...)
+}
+
+// runSQLCore is the single sqlite3-CLI exec boilerplate (audit P3: the
+// RunSQL/sqlite3 twins shared 10 duplicated lines; only stdin differs).
+func runSQLCore(db string, stdin *string, args ...string) (string, error) {
 	full := append([]string{db}, args...)
 	cmd := exec.Command("sqlite3", full...)
+	if stdin != nil {
+		cmd.Stdin = strings.NewReader(*stdin)
+	}
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb

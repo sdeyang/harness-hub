@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	genpkg "hub/internal/gen"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -390,7 +391,7 @@ func seedPreviousGeneration(t *testing.T, r *root.Roots, gen string) {
 	if err := WriteGenerationLock(dir, gl); err != nil {
 		t.Fatal(err)
 	}
-	if err := atomicSwitch(CurrentPath(r), dir); err != nil {
+	if err := genpkg.AtomicSwitch(CurrentPath(r), dir); err != nil {
 		t.Fatal(err)
 	}
 }
