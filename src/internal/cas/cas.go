@@ -106,15 +106,17 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 	if st, serr := os.Stat(fromPath); serr == nil && st.Size() > maxBlobSize {
 		return "", 0, false, fmt.Errorf("blob too large (%d bytes)", st.Size())
 	}
-	data, err := os.ReadFile(fromPath)
+	// Streamed hash (no full-blob buffer): a legal blob up to maxBlobSize must
+	// not be slurped into memory. The old os.ReadFile + in-memory hash made peak
+	// RSS ~2x the blob size (this slurp plus the post-write re-read below).
+	// The race guard keeps its exact wording: size is the bytes actually hashed.
+	sha, size, err = hashx.File(fromPath)
 	if err != nil {
 		return "", 0, false, err
 	}
-	if len(data) > maxBlobSize {
-		return "", 0, false, fmt.Errorf("blob too large (%d bytes)", len(data))
+	if size > maxBlobSize {
+		return "", 0, false, fmt.Errorf("blob too large (%d bytes)", size)
 	}
-	sha = HashBytes(data)
-	size = int64(len(data))
 	if expectSHA != "" {
 		if !shaRe.MatchString(expectSHA) {
 			return "", 0, false, fmt.Errorf("expect-sha must be 64 hex chars")
@@ -140,12 +142,12 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 		if st.Size() != size {
 			return sha, size, false, fmt.Errorf("REJECT: existing blob %s has size %d, expected %d (corrupt blob; not overwritten)", sha, st.Size(), size)
 		}
-		back, rerr := os.ReadFile(target)
+		backSHA, _, rerr := hashx.File(target) // streamed, same as above
 		if rerr != nil {
 			return sha, size, false, fmt.Errorf("verify existing blob %s: %w", sha, rerr)
 		}
-		if HashBytes(back) != sha {
-			return sha, size, false, fmt.Errorf("REJECT: existing blob %s is corrupt (size matches, content hashes to %s); not overwritten — remove manually after diagnosis", sha, HashBytes(back))
+		if backSHA != sha {
+			return sha, size, false, fmt.Errorf("REJECT: existing blob %s is corrupt (size matches, content hashes to %s); not overwritten — remove manually after diagnosis", sha, backSHA)
 		}
 		existed = true
 	} else {
@@ -169,10 +171,23 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 			os.Remove(tmp)
 			return sha, size, false, cerr
 		}
-		if _, err := f.Write(data); err != nil {
+		// Streamed placement: copy source -> temp without buffering the blob.
+		src, oerr := os.Open(fromPath)
+		if oerr != nil {
 			f.Close()
 			os.Remove(tmp)
-			return sha, size, false, err
+			return sha, size, false, oerr
+		}
+		if _, cerr := io.Copy(f, src); cerr != nil {
+			src.Close()
+			f.Close()
+			os.Remove(tmp)
+			return sha, size, false, cerr
+		}
+		if cerr := src.Close(); cerr != nil {
+			f.Close()
+			os.Remove(tmp)
+			return sha, size, false, cerr
 		}
 		if err := f.Sync(); err != nil {
 			f.Close()
@@ -184,12 +199,14 @@ func Put(r *root.Roots, fromPath, expectSHA, name string) (sha string, size int6
 			return sha, size, false, err
 		}
 		// verify before rename: never publish a blob whose content disagrees
-		back, err := os.ReadFile(tmp)
-		if err != nil {
+		// (streamed). A source that changed between the hash above and this copy
+		// surfaces here, exactly as it did with the in-memory compare.
+		backSHA, _, verr := hashx.File(tmp)
+		if verr != nil {
 			os.Remove(tmp)
-			return sha, size, false, err
+			return sha, size, false, verr
 		}
-		if HashBytes(back) != sha {
+		if backSHA != sha {
 			os.Remove(tmp)
 			return sha, size, false, fmt.Errorf("REJECT: post-write verification failed for %s", sha)
 		}

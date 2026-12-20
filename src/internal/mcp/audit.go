@@ -1,10 +1,13 @@
 package mcp
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"hub/internal/hashx"
@@ -115,31 +118,73 @@ type AuditSummary struct {
 // counts, and the last `limit` records matching `tool` ("" = no filter).
 // A missing file yields an empty summary — the audit log is optional
 // runtime state, never a hard dependency.
+// SummarizeAudit streams the log instead of materializing it. The file is
+// append-only with NO rotation anywhere in the product (gc sweeps hub/var/tmp
+// only, never hub/var/log), so the previous whole-file ReadAudit + full
+// unmarshal made every `hub audit` O(total bytes) in time and memory and grew
+// that cost forever. Only per-tool counters and a fixed ring window of the last
+// `limit` matching records are kept.
+//
+// Contract preserved exactly: TotalLines counts non-empty lines, Filtered
+// counts tool matches, Recent holds the last `limit` matches in file order
+// (never null in JSON), an unparseable line returns (nil, "audit line
+// unparseable: …"), and a missing file yields an empty summary.
 func SummarizeAudit(path, tool string, limit int) (*AuditSummary, error) {
 	sum := &AuditSummary{Path: path, ByTool: map[string]int{}, Recent: []AuditRecord{}}
 	if _, err := os.Stat(path); err == nil {
 		sum.Exists = true
 	}
-	recs, err := ReadAudit(path)
-	if err != nil {
-		return nil, err
-	}
-	sum.TotalLines = len(recs)
-	filtered := []AuditRecord{}
-	for _, rec := range recs {
-		sum.ByTool[rec.Tool]++
-		if tool == "" || rec.Tool == tool {
-			filtered = append(filtered, rec)
-		}
-	}
-	sum.Filtered = len(filtered)
 	if limit < 0 {
 		limit = 0
 	}
-	if len(filtered) > limit {
-		filtered = filtered[len(filtered)-limit:]
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return sum, nil
+		}
+		return nil, err
 	}
-	sum.Recent = filtered
+	defer f.Close()
+	// Ring window: a naive `recent = recent[1:]` keeps the whole backing array
+	// alive, which is the memory cost this rewrite exists to remove.
+	win := make([]AuditRecord, limit)
+	kept := 0
+	br := bufio.NewReader(f)
+	for {
+		line, rerr := br.ReadString('\n')
+		if trimmed := strings.TrimSuffix(line, "\n"); trimmed != "" {
+			var rec AuditRecord
+			if uerr := json.Unmarshal([]byte(trimmed), &rec); uerr != nil {
+				return nil, fmt.Errorf("audit line unparseable: %w", uerr)
+			}
+			sum.TotalLines++
+			sum.ByTool[rec.Tool]++
+			if tool == "" || rec.Tool == tool {
+				sum.Filtered++
+				if limit > 0 {
+					win[kept%limit] = rec
+					kept++
+				}
+			}
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				return nil, rerr
+			}
+			break
+		}
+	}
+	if kept > 0 {
+		out := make([]AuditRecord, 0, kept)
+		start := 0
+		if kept > limit {
+			start = kept % limit // oldest of the window
+		}
+		for i := 0; i < kept && i < limit; i++ {
+			out = append(out, win[(start+i)%limit])
+		}
+		sum.Recent = out
+	}
 	return sum, nil
 }
 

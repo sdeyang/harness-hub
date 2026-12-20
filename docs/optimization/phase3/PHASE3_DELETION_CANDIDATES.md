@@ -100,7 +100,7 @@
 | 全部单 return 包装(36 个) | 见扫描记录 | 均为单一事实源路径助手(CurrentPath/StagingRoot/…被多点使用)或 phase-2 有意收编点(gitcmd 的 git/gitOut、update.atomicSwitch→gen.AtomicSwitch=批 7 M5 收编、kbvec.runSQL→kbindex.RunSQL=批 8 现场核实、toolList=批 8 拆分),文档化职责明确,零删除价值。 |
 | 测试私有辅助 | 各 `_test.go` | 扫描:全部测试辅助在同包测试内有 ≥1 引用,**不存在零引用测试辅助**。 |
 | 重复常量 | 全仓 | 扫描(同值同名跨包 / 同值异名):**0 处重复**(Kind* 单点于 domain,sessionsRel/casRel 等各自单包)。 |
-| 不可达分支/`if false` | 全仓 | 扫描:0 处;无 GOOS 守卫、无 return 后死代码、无 reflect/字符串调度函数。 |
+| 不可达分支/`if false` | 全仓 | 扫描:0 处;无 GOOS 守卫、无 return 后死代码、无 reflect/字符串调度函数。**⚠ 本行 3A 扫描漏计一处**:doctor.go:118 的 `&&` 恒假(杂散目录误 WARN),由 3C 的 P2-A3 实证并修复(`c268e6d`,RED=`TestStrayProjectsDirIgnored`,见 PACKAGE_REVIEW:169)。教训:「恒假谓词」不等于字面 `if false`,须按谓词求值扫描。 |
 
 ## 4. 保护面声明(未列删项)
 
