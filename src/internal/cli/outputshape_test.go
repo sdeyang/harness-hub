@@ -119,11 +119,11 @@ func TestOutputShapeSessionList(t *testing.T) {
 	if rc != 0 || out != "shards=0\n" {
 		t.Fatalf("empty list rc=%d out=%q, want rc=0 out=\"shards=0\\n\"", rc, out)
 	}
-	// Documented asymmetry (NOT fixed — shape change, needs approval): an empty
-	// session list encodes as JSON null while session inbox encodes as [].
+	// Empty session list encodes as [] (not null), symmetric with session inbox,
+	// so consumers can iterate without a null check (STATE.md 2026-12-24 fix).
 	rc, out, _ = captureOutput(t, "session", "list", "--json")
-	if rc != 0 || strings.TrimSpace(out) != "null" {
-		t.Errorf("empty list --json rc=%d out=%q, want null (see STATE.md 待批准)", rc, out)
+	if rc != 0 || strings.TrimSpace(out) != "[]" {
+		t.Errorf("empty list --json rc=%d out=%q, want [] (never null)", rc, out)
 	}
 
 	rc, _, serr := captureOutput(t, "session", "append", "--harness", "hermes", "--payload", `{"i":1}`)

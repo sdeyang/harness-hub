@@ -10,8 +10,11 @@ Modes:
                  single-line {"verdict":..., "checks":[{name,laptop,host,ok,note}]}.
 
 Exit codes: 0=PASS, 1=DRIFT, 2=UNREACHABLE.
-Hard rules: never writes (stdout only), never prints the Syncthing API key,
-output is deterministic (no timestamps) so a cron monitor can diff it.
+All-clear = silent: PASS prints NOTHING (only DRIFT/UNREACHABLE print), so the
+cron monitor (which hashes whole stdout and treats change-to-empty as a recovery
+tick) never wakes the agent on a clean or resolving state. Hard rules: never
+writes (stdout only), never prints the Syncthing API key, output is
+deterministic (no timestamps) so a cron monitor can diff it.
 """
 import glob
 import hashlib
@@ -40,6 +43,20 @@ def sh(args, cwd=None):
 def git_head(repo):
     rc, out, _ = sh(["git", "-C", repo, "rev-parse", "HEAD"])
     return out.strip() if rc == 0 else "MISSING(rc=%d)" % rc
+
+
+def git_head_ts(repo):
+    """Epoch of the last commit (committer time). -1 when unavailable.
+
+    Used to tell a stale-snapshot head mismatch (the host report was emitted
+    before this laptop's last commit, so it could not know about it) from real
+    divergence. See reconcile() head-check downgrade.
+    """
+    rc, out, _ = sh(["git", "-C", repo, "log", "-1", "--format=%ct"])
+    try:
+        return int(out.strip()) if rc == 0 else -1
+    except ValueError:
+        return -1
 
 
 def porcelain(repo):
@@ -128,6 +145,8 @@ def collect():
         "hostname": os.uname().nodename,
         "hub_head": git_head(os.path.join(HUB_ROOT, "hub")),
         "shared_head": git_head(os.path.join(HUB_ROOT, "shared")),
+        "hub_head_ts": git_head_ts(os.path.join(HUB_ROOT, "hub")),
+        "shared_head_ts": git_head_ts(os.path.join(HUB_ROOT, "shared")),
         "hub_porcelain": porcelain(os.path.join(HUB_ROOT, "hub")),
         "shared_porcelain": porcelain(os.path.join(HUB_ROOT, "shared")),
         "stignore_sha256": stignore_sha(),
@@ -164,7 +183,8 @@ def reconcile(lap, report_path):
     except Exception as e:
         return "UNREACHABLE", [ck("host_report", "requested", "UNPARSEABLE",
                                   False, type(e).__name__)]
-    age = time.time() - os.path.getmtime(report_path)
+    report_mtime = os.path.getmtime(report_path)
+    age = time.time() - report_mtime
     if age > STALE_MAX_S:
         return "UNREACHABLE", [ck("host_report", "requested", "STALE", False,
                                   "report older than 24h")]
@@ -173,10 +193,28 @@ def reconcile(lap, report_path):
                                   host.get("hostname"), False,
                                   "report from same hostname: not a peer")]
 
-    checks.append(ck("hub_head", lap["hub_head"], host["hub_head"],
-                     lap["hub_head"] == host["hub_head"]))
-    checks.append(ck("shared_head", lap["shared_head"], host["shared_head"],
-                     lap["shared_head"] == host["shared_head"]))
+    def head_ck(name, head_key, ts_key):
+        """Head equality, downgraded to a note on stale-snapshot false positives.
+
+        The host report is a once-daily snapshot. When this laptop committed
+        AFTER the report was emitted, the report could not know about the new
+        head, so a mismatch is expected — not actionable drift (the host's own
+        hub-sync-audit cron self-heals alignment every 30m). Only a mismatch
+        with a report emitted at-or-after the laptop's last commit is real.
+        Comparison is laptop commit epoch vs report file mtime (host clock,
+        Syncthing-preserved); both machines are NTP-synced owner devices.
+        """
+        lh, hh = lap[head_key], host.get(head_key)
+        if lh == hh:
+            return ck(name, lh, hh, True)
+        if lap.get(ts_key, -1) > report_mtime:
+            return ck(name, lh, hh, True,
+                      "stale snapshot: report predates laptop commit; "
+                      "mismatch expected, host cron self-heals")
+        return ck(name, lh, hh, False)
+
+    checks.append(head_ck("hub_head", "hub_head", "hub_head_ts"))
+    checks.append(head_ck("shared_head", "shared_head", "shared_head_ts"))
     checks.append(ck("hub_porcelain", lap["hub_porcelain"], host["hub_porcelain"],
                      lap["hub_porcelain"] == 0 and host["hub_porcelain"] == 0))
     checks.append(ck("shared_porcelain", lap["shared_porcelain"],
@@ -212,6 +250,15 @@ def main():
         return 0
     lap = collect()
     verdict, checks = reconcile(lap, os.path.join(HUB_ROOT, REPORT_REL))
+    if verdict == "PASS":
+        # All-clear = silent (same contract as hub-sync-audit; the cron monitor
+        # treats a change-to-empty as a recovery tick, see hermes cron/monitor.py).
+        # PASS prints nothing, so a stale-snapshot head downgrade (verdict stays
+        # PASS) and a DRIFT->PASS resolution both stay silent — no false wake.
+        # Only actionable verdicts (DRIFT/UNREACHABLE) print, for the agent to
+        # report. The monitor hashes whole stdout, so any always-on field would
+        # wake on every change; silence is what makes PASS stable.
+        return 0
     print(json.dumps({"verdict": verdict, "checks": checks},
                      ensure_ascii=False, sort_keys=True))
     return {"PASS": 0, "DRIFT": 1}.get(verdict, 2)

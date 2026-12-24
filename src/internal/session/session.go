@@ -365,11 +365,11 @@ func List(r *root.Roots, harness string) ([]Shard, error) {
 		// keep the empty-success contract. Any other Lstat failure (EACCES,
 		// ENOTDIR on the path) is damage and must surface.
 		if os.IsNotExist(serr) {
-			return nil, nil
+			return []Shard{}, nil
 		}
 		return nil, serr
 	}
-	var out []Shard
+	out := []Shard{}
 	var partial []string
 	err := filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
